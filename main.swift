@@ -54,12 +54,14 @@ enum Wallpaper: String, CaseIterable {
     case garden = "Garden"
     case bloom = "Bloom"
     case blackHole = "Black Hole"
+    case petalDrift = "Petal Drift"
 
     func makeScene(cols: Int, rows: Int, aspect: Double) -> Canvas {
         switch self {
         case .garden: return Garden(cols: cols, rows: rows)
         case .bloom:  return Bloom(cols: cols, rows: rows, aspect: aspect)
         case .blackHole: return BlackHole(cols: cols, rows: rows, aspect: aspect)
+        case .petalDrift: return PetalDrift(cols: cols, rows: rows)
         }
     }
 }
@@ -139,6 +141,8 @@ class Canvas {
     let rows: Int
     var chars: [UInt8]
     var colors: [UInt8]
+    // The colors that cells index into. A wallpaper may append its own.
+    var inks = palette
 
     init(cols: Int, rows: Int) {
         self.cols = max(cols, 20)
@@ -500,10 +504,55 @@ final class Bloom: Canvas {
 
     var colorChoice = BloomColor.cycle
     private var cycleIndex = 0
-    private var current: BloomColor {
+    private func color(at index: Int) -> BloomColor {
         if colorChoice != .cycle { return colorChoice }
         let all = BloomColor.allCases.filter { $0 != .cycle }
-        return all[cycleIndex % all.count]
+        return all[index % all.count]
+    }
+
+    // Ten blendable colors: tip and base for four rings, then two for the center.
+    // They live after the shared palette in `inks`.
+    private let firstInk = palette.count
+    private var shown: [[CGFloat]] = []
+    private var fadeFrom: [[CGFloat]] = []
+    private var fadeTo: [[CGFloat]] = []
+    private var fadeProgress = 1.0
+    private var fadeLength = 1.0
+    private var lastChoice = BloomColor.cycle
+    private var clock = 0.0      // never resets, so rotation has no jumps
+    private let lead = 4.0       // the color fade starts this long before the speck
+
+    private func updateColors(_ dt: Double) {
+        // Start turning toward the next colors while the flower is still closing.
+        let upcoming = time > cycle - lead ? cycleIndex + 1 : cycleIndex
+        let s = color(at: upcoming).scheme
+        let indices = s.rings.flatMap { [$0.0, $0.1] } + [s.center.0, s.center.1]
+        let target = indices.map { palette[$0].components ?? [1, 1, 1, 1] }
+
+        if clock == 0 {          // first frame: no fade
+            shown = target
+            fadeTo = target
+            fadeProgress = 1
+        } else if target != fadeTo {
+            fadeFrom = shown
+            fadeTo = target
+            fadeProgress = 0
+            // Quick when picked from the menu, slow when cycling.
+            fadeLength = colorChoice != lastChoice ? 1.5 : 8
+        }
+        lastChoice = colorChoice
+
+        if fadeProgress < 1 {
+            fadeProgress = min(1, fadeProgress + dt / fadeLength)
+            let k = CGFloat(ease(fadeProgress))
+            shown = zip(fadeFrom, fadeTo).map { pair in
+                zip(pair.0, pair.1).map { $0 + ($1 - $0) * k }
+            }
+        }
+
+        for (i, c) in shown.enumerated() {
+            inks[firstInk + i] = CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: c[3])
+        }
     }
 
     private let aspect: Double   // cell height divided by cell width
@@ -515,6 +564,7 @@ final class Bloom: Canvas {
     init(cols: Int, rows: Int, aspect: Double) {
         self.aspect = aspect
         super.init(cols: cols, rows: rows)
+        inks += Array(repeating: rgb(0x000000), count: 10)
         dust = (0..<(self.cols * self.rows / 220)).map { _ in
             Drifter(x: .random(in: 0..<Double(self.cols)),
                     y: .random(in: 0..<Double(self.rows)),
@@ -536,6 +586,8 @@ final class Bloom: Canvas {
     override func step(_ dt: Double, theme: Theme) {
         time += dt
         if time >= cycle { plant() }
+        updateColors(dt)
+        clock += dt
         clear()
         drawDust(dt)
         drawFlower()
@@ -546,7 +598,7 @@ final class Bloom: Canvas {
             dust[i].y -= dust[i].speed * dt
             if dust[i].y < 0 { dust[i].y = Double(rows - 1) }
             let d = dust[i]
-            let glow = sin(time * 1.3 + d.phase)
+            let glow = sin(clock * 1.3 + d.phase)
             if glow > 0.2 {
                 put(Int(d.x), Int(d.y), glow > 0.9 ? "*" : ".", glow > 0.75 ? d.color : 13)
             }
@@ -558,14 +610,13 @@ final class Bloom: Canvas {
         // Distances are measured in column widths so the flower comes out round.
         let radius = min(Double(cols), Double(rows) * aspect) * 0.40
         let shut = ease((cycle - time) / closing)
-        let breathe = 1 + sin(time * 0.8) * 0.015
+        let breathe = 1 + sin(clock * 0.8) * 0.015
 
         for (n, layer) in layers.enumerated() {
             let open = ease((time - layer.delay) / 9) * shut
-            if open <= 0 { continue }
             let size = radius * layer.size * (0.12 + 0.88 * open) * breathe
             // Rings alternate their starting angle and twist as they unfold.
-            let turn = Double(n) * 0.35 + time * layer.spin + (1 - open) * 1.4
+            let turn = Double(n) * 0.35 + clock * layer.spin + (1 - open) * 1.4
             let halfWidth = Double.pi / Double(layer.petals)
             // Closed petals are narrow and pointed; open ones are full.
             let depth = 0.65 - 0.25 * open
@@ -592,8 +643,7 @@ final class Bloom: Canvas {
                     else if r > 0.68 { c = "." }
                     else if r > 0.52 { c = ":" }
                     else { c = "*" }
-                    let pair = current.scheme.rings[n]
-                    put(col, row, c, r > 0.66 ? pair.0 : pair.1)
+                    put(col, row, c, firstInk + n * 2 + (r > 0.66 ? 0 : 1))
                 }
             }
         }
@@ -609,13 +659,12 @@ final class Bloom: Canvas {
             }
         }
         let seeds = Int(heart * heart / 2)
-        let center = current.scheme.center
         for i in 0..<seeds {
             let r = heart * (Double(i) / Double(seeds)).squareRoot()
-            let a = Double(i) * 2.39996 + time * 0.15
-            let glint = sin(time * 2 + Double(i)) > 0.85
+            let a = Double(i) * 2.39996 + clock * 0.15
+            let glint = sin(clock * 2 + Double(i)) > 0.85
             put(Int((cx + cos(a) * r).rounded()), Int((cy + sin(a) * r / aspect).rounded()),
-                i % 3 == 0 ? "@" : "o", glint ? 6 : (i % 2 == 0 ? center.0 : center.1))
+                i % 3 == 0 ? "@" : "o", glint ? 6 : firstInk + (i % 2 == 0 ? 8 : 9))
         }
     }
 }
@@ -771,6 +820,109 @@ final class BlackHole: Canvas {
     }
 }
 
+// MARK: - Petal Drift: petals gliding on a wind that swings side to side
+
+final class PetalDrift: Canvas {
+    private struct Petal {
+        var x, y, phase, flip, flipSpeed, pace: Double
+        let depth: Int          // 0 far, 1 middle, 2 near
+        let color: Int
+    }
+
+    private struct Streak {
+        var x, y, pace: Double
+    }
+
+    // shapes[depth][frame]: the frames in order make a petal tumble.
+    private let shapes: [[[String]]] = [
+        [["."], [","], ["'"], ["`"]],
+        [["(@@>"], [" .@'", "'   "], ["<==>"], ["'@. ", "   '"]],
+        [[" .--. ", "(@@@@>", " '--' "],
+         ["   .-,", " .@@/ ", "<@-'  "],
+         ["      ", "<====>", "      "],
+         [",-.   ", " \\@@. ", "  '-@>"]]
+    ]
+
+    private var time = 0.0
+    private var petals: [Petal] = []
+    private var streaks: [Streak] = []
+
+    override init(cols: Int, rows: Int) {
+        super.init(cols: cols, rows: rows)
+        plant()
+    }
+
+    override func plant() {
+        // Far petals come first so that nearer ones are drawn over them.
+        let counts = [cols * rows / 110, cols * rows / 320, cols * rows / 900]
+        petals = counts.enumerated().flatMap { entry -> [Petal] in
+            let (depth, count) = entry
+            return (0..<count).map { _ in
+                Petal(x: .random(in: 0..<Double(cols)), y: .random(in: 0..<Double(rows)),
+                      phase: .random(in: 0...6.28), flip: .random(in: 0..<4),
+                      flipSpeed: .random(in: 0.7...2.2), pace: .random(in: 0.75...1.25),
+                      depth: depth, color: [0, 7, 26, 6, 3, 28, 5].randomElement()!)
+            }
+        }
+        streaks = (0..<max(5, rows / 6)).map { _ in
+            Streak(x: .random(in: 0..<Double(cols)), y: .random(in: 0..<Double(rows)),
+                   pace: .random(in: 0.7...1.4))
+        }
+    }
+
+    // Positive blows right, negative blows left. It eases from one to the other.
+    private var wind: Double {
+        sin(time * 2 * Double.pi / 20) + 0.25 * sin(time * 0.9)
+    }
+
+    private func wrap(_ value: Double, _ size: Int, margin: Double) -> Double {
+        let span = Double(size) + 2 * margin
+        let shifted = (value + margin).truncatingRemainder(dividingBy: span)
+        return (shifted < 0 ? shifted + span : shifted) - margin
+    }
+
+    override func step(_ dt: Double, theme: Theme) {
+        time += dt
+        clear()
+        let gust = wind
+        drawStreaks(dt, gust)
+
+        for i in petals.indices {
+            let depth = Double(petals[i].depth)
+            let phase = petals[i].phase
+            // Nearer petals move faster, which gives a sense of depth.
+            let speed = (5 + depth * 5) * petals[i].pace
+            let sway = sin(time * 1.6 + phase) * (1.5 + depth)
+            let fall = 0.5 + depth * 0.35
+            let bob = sin(time * 2.1 + phase * 2) * (0.6 + depth * 0.4)
+
+            petals[i].x = wrap(petals[i].x + (gust * speed + sway) * dt, cols, margin: 8)
+            petals[i].y = wrap(petals[i].y + (fall + bob) * dt, rows, margin: 4)
+            // Petals tumble faster in strong wind, and the other way when it turns.
+            petals[i].flip += petals[i].flipSpeed * (gust + 0.25 * sin(time + phase)) * dt * 2
+
+            let p = petals[i]
+            let frame = ((Int(floor(p.flip)) % 4) + 4) % 4
+            for (j, line) in shapes[p.depth][frame].enumerated() {
+                text(Int(floor(p.x)), Int(floor(p.y)) + j, line, p.color)
+            }
+        }
+    }
+
+    // Faint lines that make the wind itself visible.
+    private func drawStreaks(_ dt: Double, _ gust: Double) {
+        if abs(gust) < 0.35 { return }
+        for i in streaks.indices {
+            streaks[i].x = wrap(streaks[i].x + gust * 30 * streaks[i].pace * dt,
+                                cols, margin: 16)
+            let s = streaks[i]
+            let y = s.y + sin(s.x * 0.08) * 1.5
+            text(Int(floor(s.x)), Int(floor(y)),
+                 abs(gust) > 0.75 ? "- -- ---~--- -- -" : "-  --  -", 13)
+        }
+    }
+}
+
 // MARK: - Rendering
 
 final class WallpaperView: NSView {
@@ -840,8 +992,9 @@ final class WallpaperView: NSView {
         }
 
         // Batch glyphs by color: far faster than drawing one string per cell.
-        var batchGlyphs = [[CGGlyph]](repeating: [], count: palette.count)
-        var batchPoints = [[CGPoint]](repeating: [], count: palette.count)
+        let inks = canvas.inks
+        var batchGlyphs = [[CGGlyph]](repeating: [], count: inks.count)
+        var batchPoints = [[CGPoint]](repeating: [], count: inks.count)
         let descent = CTFontGetDescent(font)
 
         for row in 0..<canvas.rows {
@@ -857,8 +1010,8 @@ final class WallpaperView: NSView {
         }
 
         ctx.textMatrix = .identity
-        for c in palette.indices where !batchGlyphs[c].isEmpty {
-            ctx.setFillColor(palette[c])
+        for c in inks.indices where !batchGlyphs[c].isEmpty {
+            ctx.setFillColor(inks[c])
             CTFontDrawGlyphs(font, batchGlyphs[c], batchPoints[c], batchGlyphs[c].count, ctx)
         }
     }

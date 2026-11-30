@@ -22,7 +22,7 @@ There are no automated tests. Do not report a change as working unless it has be
 - `Theme`, `Wallpaper`, `BloomColor`: menu options. Their raw values are used as menu titles and saved settings.
 - `palette`: every character color. Cells store an index into it.
 - `Canvas`: base character grid with `put`, `text`, `clear`, `plant` and `step`.
-- `Garden`, `Bloom`, `BlackHole`: one `Canvas` subclass per wallpaper.
+- `Garden`, `Bloom`, `BlackHole`, `PetalDrift`: one `Canvas` subclass per wallpaper.
 - `WallpaperView`: draws the background, then batches glyphs by color.
 - `AppDelegate`: one window per screen, animation timer, menu, saved settings and login item.
 
@@ -37,6 +37,8 @@ There are no automated tests. Do not report a change as working unless it has be
 
 - Grid characters must be ASCII. `put` drops anything else, and a space means an empty cell. To erase a cell, write 32 to `chars` directly.
 - Append new colors to the end of `palette` so existing indices stay valid.
+- `Canvas.inks` starts as a copy of `palette`. `Bloom` appends ten slots to it and blends them for color fades.
+- `Bloom.time` resets every cycle. Use `Bloom.clock` for anything that must stay continuous.
 - Cells are taller than they are wide. Use `aspect` (cell height / width) when drawing round shapes.
 - Keep the menu bar area (`topInset`) a flat color with no characters.
 - Renaming an enum raw value breaks users' saved choice. Menu handlers also match items by these titles, so avoid duplicate titles within a menu.

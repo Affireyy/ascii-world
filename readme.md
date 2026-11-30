@@ -9,6 +9,7 @@ Live, colorful ASCII wallpapers for macOS, written in Swift.
 | **Garden** | Growing, wilting and regrowing flowers, hills, clouds, wind gusts and a hopping rabbit. Bees, birds and butterflies appear by day and dusk, shooting stars at dusk and night, and fireflies at night. |
 | **Bloom** | A large flower that opens, turns and closes on a black background. |
 | **Black Hole** | A swirling disk, light bending around the dark center, infalling gas and twinkling stars. |
+| **Petal Drift** | Near and far petals tumbling on a wind that swings from side to side. |
 
 ## Requirements
 
@@ -31,10 +32,10 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 
 | Menu item | What it does |
 |---|---|
-| Garden / Bloom / Black Hole | Switches wallpaper |
+| Garden / Bloom / Black Hole / Petal Drift | Switches wallpaper |
 | Bloom Colors | Picks a color set, or cycles through all of them (Bloom only) |
 | Pause / Resume | Stops or continues the animation |
-| Restart Animation | Replants the garden, restarts Bloom with the next color in the cycle, or reshuffles the Black Hole's stars and gas |
+| Restart Animation | Replants the garden, restarts Bloom with the next color in the cycle, reshuffles the Black Hole's stars and gas, or scatters new petals |
 | Auto / Day / Dusk / Night | Sets the sky (Garden only) |
 | Start at Login | Opens the app when you log in. Install it in Applications first. |
 | Quit Ascii World | Closes the app and reveals your normal wallpaper |
