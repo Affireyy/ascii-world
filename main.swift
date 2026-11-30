@@ -1,0 +1,1100 @@
+// Ascii World: live ASCII wallpapers for macOS.
+import AppKit
+import CoreText
+import ServiceManagement
+
+// MARK: - Colors
+
+func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+            green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: alpha)
+}
+
+enum Theme: String, CaseIterable {
+    case auto = "Auto (follows clock)"
+    case day = "Day"
+    case dusk = "Dusk"
+    case night = "Night"
+
+    var resolved: Theme {
+        guard self == .auto else { return self }
+        switch Calendar.current.component(.hour, from: Date()) {
+        case 8..<17: return .day
+        case 6..<8, 17..<21: return .dusk
+        default: return .night
+        }
+    }
+
+    var sky: (top: CGColor, bottom: CGColor) {
+        switch resolved {
+        case .day:  return (rgb(0x173A63), rgb(0x3F7498))
+        case .dusk: return (rgb(0x1D1238), rgb(0x7A3456))
+        default:    return (rgb(0x05060F), rgb(0x141B35))
+        }
+    }
+}
+
+// Every color used by a character. A cell stores an index into this list.
+let palette: [CGColor] = [
+    rgb(0xFF5C8A), rgb(0xFF9F43), rgb(0xFFE066), rgb(0xC77DFF),  // 0-3 petals
+    rgb(0x6EC6FF), rgb(0xFF6B6B), rgb(0xF8F7FF), rgb(0xFF8FD8),  // 4-7 petals
+    rgb(0x3FA34D), rgb(0x6BCB5A), rgb(0x9BE564), rgb(0x2D7A46),  // 8-11 greens
+    rgb(0xFFFFFF, 0.9), rgb(0xFFFFFF, 0.4),                      // 12-13 stars, clouds
+    rgb(0xFFF1A8), rgb(0xD9FF66),                                // 14 sun/moon, 15 firefly
+    rgb(0x24574A), rgb(0x2F6B45),                                // 16-17 hills
+    rgb(0xFF2E63), rgb(0xB5179E), rgb(0x7209B7), rgb(0x4361EE),  // 18-21 deep shades
+    rgb(0x4CC9F0), rgb(0x2EC4B6), rgb(0xFF7B00), rgb(0xFFC300),  // 22-25
+    rgb(0xFFC2D9), rgb(0xBDE0FE), rgb(0xE0BBFF)                  // 26-28 pastels
+]
+let petalColors = Array(0...7)
+
+enum Wallpaper: String, CaseIterable {
+    case garden = "Garden"
+    case bloom = "Bloom"
+    case blackHole = "Black Hole"
+
+    func makeScene(cols: Int, rows: Int, aspect: Double) -> Canvas {
+        switch self {
+        case .garden: return Garden(cols: cols, rows: rows)
+        case .bloom:  return Bloom(cols: cols, rows: rows, aspect: aspect)
+        case .blackHole: return BlackHole(cols: cols, rows: rows, aspect: aspect)
+        }
+    }
+}
+
+enum BloomColor: String, CaseIterable {
+    case cycle = "Cycle Through All"
+    case sunset = "Sunset"
+    case twilight = "Twilight"
+    case fire = "Fire"
+    case rainbow = "Rainbow"
+    case sakura = "Sakura"
+    case ocean = "Ocean"
+    case lavender = "Lavender"
+    case gold = "Gold"
+    case moonlight = "Moonlight"
+
+    // Indices into the palette. Rings run outer to inner as (tip, base);
+    // the two center colors are used for the seeds.
+    var scheme: (rings: [(Int, Int)], center: (Int, Int)) {
+        switch self {
+        case .cycle, .sunset:
+            return ([(18, 1), (0, 7), (1, 24), (25, 2)], (25, 2))
+        case .twilight:  return ([(21, 4), (20, 3), (19, 7), (0, 2)], (25, 2))
+        case .fire:      return ([(5, 24), (1, 25), (25, 2), (2, 6)], (24, 25))
+        case .rainbow:   return ([(5, 0), (3, 20), (4, 22), (23, 10)], (25, 2))
+        case .sakura:    return ([(26, 7), (7, 0), (26, 0), (6, 26)], (25, 2))
+        case .ocean:     return ([(21, 22), (22, 23), (4, 27), (27, 6)], (23, 6))
+        case .lavender:  return ([(20, 3), (3, 19), (28, 3), (6, 28)], (2, 6))
+        case .gold:      return ([(24, 25), (25, 1), (2, 25), (6, 2)], (24, 1))
+        case .moonlight: return ([(4, 27), (27, 6), (6, 27), (6, 12)], (27, 4))
+        }
+    }
+}
+
+// MARK: - Scene objects
+
+struct Flower {
+    var x: Int
+    var height: Int
+    var kind: Int
+    var color: Int
+    var phase: Double
+    var growth: Double   // 0...1, negative means not sprouted yet
+    var speed: Double
+    var age = 0.0                          // seconds spent in full bloom
+    var life = Double.random(in: 25...110) // how long the bloom lasts
+}
+
+struct Drifter {
+    var x: Double
+    var y: Double
+    var speed: Double
+    var phase: Double
+    var color: Int
+}
+
+struct Spark {
+    var x, y, vx, vy, life: Double
+    var color: Int
+}
+
+// Flower heads, centred on the middle column of the middle row.
+let heads: [[String]] = [
+    [" _ ",   "(@)",   " ' "],     // rose
+    ["\\|/",  "-O-",   "/|\\"],    // daisy
+    [" @ ",   "@o@",   " @ "],     // blossom
+    ["   ",   "\\V/",  " Y "],     // tulip
+    [" * ",   "*+*",   " * "],     // aster
+    [".-.",   "(:)",   "'-'"],     // sunflower
+    ["   ",   " & ",   "   "]      // bud
+]
+
+// MARK: - Character canvas shared by all wallpapers
+
+class Canvas {
+    let cols: Int
+    let rows: Int
+    var chars: [UInt8]
+    var colors: [UInt8]
+
+    init(cols: Int, rows: Int) {
+        self.cols = max(cols, 20)
+        self.rows = max(rows, 15)
+        chars = Array(repeating: 32, count: self.cols * self.rows)
+        colors = Array(repeating: 0, count: self.cols * self.rows)
+    }
+
+    func clear() {
+        for i in chars.indices { chars[i] = 32 }
+    }
+
+    func put(_ x: Int, _ y: Int, _ c: Character, _ color: Int) {
+        guard x >= 0, x < cols, y >= 0, y < rows, c != " ", let a = c.asciiValue else { return }
+        chars[y * cols + x] = a
+        colors[y * cols + x] = UInt8(color)
+    }
+
+    func text(_ x: Int, _ y: Int, _ s: String, _ color: Int) {
+        for (i, c) in s.enumerated() { put(x + i, y, c, color) }
+    }
+
+    // Overridden by each wallpaper.
+    func plant() {}
+    func step(_ dt: Double, theme: Theme) {}
+}
+
+// MARK: - Garden
+
+final class Garden: Canvas {
+    private var time = 0.0
+    private var flowers: [Flower] = []
+    private var stars: [Drifter] = []
+    private var clouds: [Drifter] = []
+    private var petals: [Drifter] = []
+    private var butterflies: [Drifter] = []
+    private var fireflies: [Drifter] = []
+    private var bees: [Drifter] = []
+    private var birds: [Drifter] = []
+    private var shed: [Spark] = []          // petals dropped by fading flowers
+    private var blooms: [(x: Int, y: Int)] = []
+    private var rabbitX = -8.0
+    private var rabbitWait = 3.0
+    private var meteor: Spark?
+
+    override init(cols: Int, rows: Int) {
+        super.init(cols: cols, rows: rows)
+        plant()
+    }
+
+    override func plant() {
+        let w = Double(cols), h = Double(rows)
+        let tallest = max(6, rows * 2 / 5)
+
+        flowers = (0..<max(6, cols / 5)).map { _ in
+            Flower(x: Int.random(in: 1..<(cols - 1)),
+                   height: Int.random(in: 4...tallest),
+                   kind: Int.random(in: 0..<heads.count),
+                   color: petalColors.randomElement()!,
+                   phase: .random(in: 0...6.28),
+                   growth: .random(in: -0.8...0.4),
+                   speed: .random(in: 0.04...0.12))
+        }.sorted { $0.height > $1.height }   // short flowers drawn in front
+
+        func scatter(_ n: Int, _ ys: ClosedRange<Double>, _ speeds: ClosedRange<Double>) -> [Drifter] {
+            (0..<n).map { _ in
+                Drifter(x: .random(in: 0..<w), y: .random(in: ys),
+                        speed: .random(in: speeds), phase: .random(in: 0...6.28),
+                        color: petalColors.randomElement()!)
+            }
+        }
+        stars = scatter(cols * rows / 90, 0...(h * 0.6), 0.5...2)
+        clouds = scatter(max(3, cols / 45), 2...(h * 0.3), 0.4...1.2)
+        petals = scatter(cols / 8, 0...h, 0.8...2.2)
+        butterflies = scatter(max(3, cols / 40), (h * 0.4)...(h * 0.8), 2...5)
+        fireflies = scatter(cols / 6, (h * 0.45)...(h - 3), 0.3...1)
+        bees = scatter(max(4, cols / 25), 0...1, 1.5...3)
+        // One loose flock, flying close together.
+        birds = scatter(7, (h * 0.12)...(h * 0.28), 5...6)
+        for i in birds.indices { birds[i].x = Double(i * 5) + .random(in: 0...3) }
+        shed = []
+        meteor = nil
+        rabbitX = -8
+        rabbitWait = 3
+    }
+
+    private func wind(_ x: Double) -> Double {
+        let breeze = sin(time * 1.1 + x * 0.07) * 0.7 + sin(time * 0.43 + x * 0.023) * 0.5
+        // Every 14 seconds a gust sweeps from left to right.
+        let front = time.truncatingRemainder(dividingBy: 14) * Double(cols) / 5 - 20
+        let distance = (x - front) / 14
+        return breeze + 1.4 * exp(-distance * distance)
+    }
+
+    override func step(_ dt: Double, theme: Theme) {
+        time += dt
+        clear()
+        let mode = theme.resolved
+        drawSky(dt, mode)
+        drawMeteor(dt, mode)
+        drawBirds(dt, mode)
+        drawHills()
+        drawFlowers(dt)
+        drawGrass()
+        drawRabbit(dt)
+        drawCreatures(dt, mode)
+        drawBees(dt, mode)
+        drawShed(dt)
+    }
+
+    private func drawSky(_ dt: Double, _ mode: Theme) {
+        if mode != .day {
+            for s in stars {
+                let glow = sin(time * s.speed + s.phase)
+                if glow > -0.6 {
+                    put(Int(s.x), Int(s.y), glow > 0.85 ? "*" : (glow > 0.3 ? "+" : "."),
+                        glow > 0.3 ? 12 : 13)
+                }
+            }
+        }
+
+        let orb = mode == .night
+            ? ["  _..  ", " /  /  ", "|  |   ", " \\  \\_ ", "  '--' "]
+            : [" \\ | / ", "  .-.  ", "-(   )-", "  '-'  ", " / | \\ "]
+        for (i, line) in orb.enumerated() { text(cols * 4 / 5, 3 + i, line, 14) }
+
+        let cloud = ["    .--.     ", " .-(    ).-. ", "(___.__)____)"]
+        for i in clouds.indices {
+            clouds[i].x += clouds[i].speed * dt
+            if clouds[i].x > Double(cols) { clouds[i].x = -14 }
+            for (j, line) in cloud.enumerated() {
+                text(Int(floor(clouds[i].x)), Int(clouds[i].y) + j, line, 13)
+            }
+        }
+    }
+
+    private func drawHills() {
+        for x in 0..<cols {
+            let d = Double(x)
+            let far = Int(Double(rows) * 0.68 + sin(d * 0.035) * 3 + sin(d * 0.011 + 2) * 2)
+            let near = Int(Double(rows) * 0.80 + sin(d * 0.05 + 4) * 2)
+            put(x, far, "~", 16)
+            for y in stride(from: far + 2, to: rows, by: 2) where (x + y) % 5 == 0 {
+                put(x, y, ".", 16)
+            }
+            put(x, near, "^", 17)
+        }
+    }
+
+    private func drawFlowers(_ dt: Double) {
+        let ground = rows - 2
+        blooms.removeAll(keepingCapacity: true)
+        for i in flowers.indices {
+            flowers[i].growth = min(1, flowers[i].growth + flowers[i].speed * dt)
+            if flowers[i].growth >= 1 { flowers[i].age += dt }
+            if flowers[i].age > flowers[i].life { wilt(i) }
+            let f = flowers[i]
+            if f.growth <= 0 { continue }
+
+            let length = max(1, Int(Double(f.height) * f.growth))
+            let bend = wind(Double(f.x) + f.phase)
+            var tipX = f.x
+            var previous = f.x
+
+            for s in 0..<length {
+                let ratio = Double(s) / Double(f.height)
+                tipX = f.x + Int((bend * ratio * ratio * 2.5).rounded())
+                let stem: Character = tipX > previous ? "/" : (tipX < previous ? "\\" : "|")
+                put(tipX, ground - s, stem, 8)
+                if s > 0 && s % 3 == 0 && s < length - 2 {
+                    let left = (s / 3 + f.x) % 2 == 0
+                    text(left ? tipX - 2 : tipX + 1, ground - s, left ? "\\_" : "_/", 9)
+                }
+                previous = tipX
+            }
+
+            let tipY = ground - length
+            if f.growth < 0.6 {
+                put(tipX, tipY, "o", 10)
+            } else if f.growth < 0.85 {
+                put(tipX, tipY, "&", f.color)
+            } else {
+                blooms.append((x: tipX, y: tipY))
+                for (dy, line) in heads[f.kind].enumerated() {
+                    for (dx, c) in line.enumerated() {
+                        let centre = dx == 1 && dy == 1
+                        put(tipX + dx - 1, tipY + dy - 1, c, centre && f.kind != 6 ? 2 : f.color)
+                    }
+                }
+            }
+        }
+    }
+
+    // The bloom scatters its petals, then a new seed sprouts in the same spot.
+    private func wilt(_ i: Int) {
+        let f = flowers[i]
+        let tipY = Double(rows - 2 - f.height)
+        for _ in 0..<9 {
+            shed.append(Spark(x: Double(f.x) + .random(in: -1...1), y: tipY,
+                              vx: .random(in: -3...5), vy: .random(in: -2...1),
+                              life: .random(in: 3...6), color: f.color))
+        }
+        flowers[i].growth = .random(in: -0.6 ... -0.1)
+        flowers[i].age = 0
+        flowers[i].life = .random(in: 25...110)
+        flowers[i].color = petalColors.randomElement()!
+        flowers[i].kind = Int.random(in: 0..<heads.count)
+    }
+
+    private func drawShed(_ dt: Double) {
+        for i in shed.indices {
+            shed[i].life -= dt
+            shed[i].vy = min(2.5, shed[i].vy + 1.5 * dt)
+            shed[i].x += (shed[i].vx + wind(shed[i].x) * 2) * dt
+            shed[i].y = min(Double(rows - 2), shed[i].y + shed[i].vy * dt)
+            let p = shed[i]
+            put(Int(p.x), Int(p.y), sin(time * 5 + p.x) > 0 ? "*" : ",", p.color)
+        }
+        shed.removeAll { $0.life <= 0 }
+    }
+
+    private func drawBees(_ dt: Double, _ mode: Theme) {
+        guard mode != .night, !blooms.isEmpty else { return }
+        for i in bees.indices {
+            // Each bee circles one bloom, then moves on to another.
+            let visit = Int((time + bees[i].phase * 3) / 9)
+            let target = blooms[(i * 7 + visit * 13) % blooms.count]
+            let a = time * bees[i].speed + bees[i].phase
+            let goalX = Double(target.x) + cos(a) * 3
+            let goalY = Double(target.y) + sin(a * 2) * 1.5 - 1
+            let pull = min(1, dt * 1.8)
+            bees[i].x += (goalX - bees[i].x) * pull
+            bees[i].y += (goalY - bees[i].y) * pull
+            let x = Int(bees[i].x.rounded()), y = Int(bees[i].y.rounded())
+            put(x, y, "8", 25)
+            put(x, y - 1, sin(time * 20 + a) > 0 ? "\"" : "'", 6)
+        }
+    }
+
+    private func drawBirds(_ dt: Double, _ mode: Theme) {
+        guard mode != .night else { return }
+        for i in birds.indices {
+            birds[i].x += birds[i].speed * dt
+            if birds[i].x > Double(cols) + 30 { birds[i].x -= Double(cols) + 60 }
+            let b = birds[i]
+            let y = b.y + sin(time * 0.8 + b.phase) * 1.5
+            text(Int(floor(b.x)), Int(y), sin(time * 5 + b.phase) > 0 ? "\\v/" : "_v_", 6)
+        }
+    }
+
+    private func drawRabbit(_ dt: Double) {
+        if rabbitWait > 0 { rabbitWait -= dt; return }
+        // Hops for most of each beat, then pauses on the ground.
+        let beat = time.truncatingRemainder(dividingBy: 1)
+        let hopping = beat < 0.65
+        if hopping { rabbitX += 9 * dt }
+        let lift = hopping ? Int((sin(beat / 0.65 * Double.pi) * 3).rounded()) : 0
+        let art = [" (\\(\\", " ( -.-)", "o(_(\")(\")"]
+        let x = Int(floor(rabbitX)), top = rows - 4 - lift
+        for (j, line) in art.enumerated() {
+            // Blank out the cells inside the outline so flowers do not show through.
+            let body = Array(line)
+            if let first = body.firstIndex(where: { $0 != " " }) {
+                for k in first..<body.count {
+                    let cx = x + k, cy = top + j
+                    if cx >= 0, cx < cols, cy >= 0, cy < rows { chars[cy * cols + cx] = 32 }
+                }
+            }
+            text(x, top + j, line, 6)
+        }
+        if rabbitX > Double(cols) + 4 {
+            rabbitX = -12
+            rabbitWait = .random(in: 8...25)
+        }
+    }
+
+    private func drawMeteor(_ dt: Double, _ mode: Theme) {
+        guard mode != .day else { return }
+        if var m = meteor {
+            m.x += m.vx * dt
+            m.y += m.vy * dt
+            m.life -= dt
+            for k in 0..<8 {
+                let back = Double(k) * 0.025
+                put(Int(m.x - m.vx * back), Int(m.y - m.vy * back),
+                    k == 0 ? "@" : (k < 3 ? "*" : "."), k < 3 ? 12 : 13)
+            }
+            meteor = m.life > 0 ? m : nil
+        } else if Double.random(in: 0..<1) < dt / 7 {
+            meteor = Spark(x: .random(in: 0..<Double(cols) * 0.7),
+                           y: .random(in: 1...Double(rows) * 0.25),
+                           vx: .random(in: 35...60), vy: .random(in: 8...18),
+                           life: 1.2, color: 12)
+        }
+    }
+
+    private func drawGrass() {
+        for x in 0..<cols {
+            let w = wind(Double(x))
+            let blade: Character = w > 0.35 ? "/" : (w < -0.35 ? "\\" : "|")
+            let seed = (x * 7919) % 11
+            put(x, rows - 1, seed % 3 == 0 ? "W" : "w", seed % 2 == 0 ? 11 : 8)
+            if seed > 3 { put(x, rows - 2, blade, seed % 2 == 0 ? 9 : 10) }
+            if seed > 8 { put(x, rows - 3, blade, 10) }
+        }
+    }
+
+    private func drawCreatures(_ dt: Double, _ mode: Theme) {
+        let w = Double(cols), h = Double(rows)
+
+        for i in petals.indices {
+            petals[i].y += petals[i].speed * dt
+            petals[i].x += (wind(petals[i].x) * 2 + 1.5) * dt
+            if petals[i].y >= h - 2 { petals[i].y = 0; petals[i].x = .random(in: 0..<w) }
+            if petals[i].x >= w { petals[i].x -= w }
+            if petals[i].x < 0 { petals[i].x += w }
+            let shape: Character = sin(time * 3 + petals[i].phase) > 0 ? "," : "'"
+            put(Int(petals[i].x), Int(petals[i].y), shape, petals[i].color)
+        }
+
+        if mode == .night {
+            for i in fireflies.indices {
+                let p = fireflies[i].phase
+                fireflies[i].x += sin(time * 0.7 + p) * fireflies[i].speed * dt * 3
+                let y = fireflies[i].y + sin(time * 0.9 + p * 2) * 2
+                if sin(time * 2 + p * 3) > 0 {
+                    put(Int(fireflies[i].x), Int(y), "*", 15)
+                }
+            }
+        } else {
+            for i in butterflies.indices {
+                butterflies[i].x += butterflies[i].speed * dt
+                if butterflies[i].x > w + 3 { butterflies[i].x = -3 }
+                let b = butterflies[i]
+                let y = b.y + sin(time * 1.5 + b.phase) * 3
+                let wings = sin(time * 9 + b.phase) > 0 ? "}i{" : ")i("
+                text(Int(floor(b.x)), Int(y), wings, b.color)
+            }
+        }
+    }
+}
+
+// MARK: - Bloom: one large flower opening on black
+
+final class Bloom: Canvas {
+    private struct Layer {
+        let petals: Int
+        let size: Double    // fraction of the full flower radius
+        let delay: Double   // seconds before this ring starts to open
+        let spin: Double    // radians per second
+    }
+
+    private let layers = [
+        Layer(petals: 8,  size: 1.00, delay: 0.0, spin: 0.025),
+        Layer(petals: 7,  size: 0.78, delay: 1.2, spin: -0.035),
+        Layer(petals: 6,  size: 0.58, delay: 2.4, spin: 0.05),
+        Layer(petals: 5,  size: 0.39, delay: 3.6, spin: -0.07)
+    ]
+
+    var colorChoice = BloomColor.cycle
+    private var cycleIndex = 0
+    private var current: BloomColor {
+        if colorChoice != .cycle { return colorChoice }
+        let all = BloomColor.allCases.filter { $0 != .cycle }
+        return all[cycleIndex % all.count]
+    }
+
+    private let aspect: Double   // cell height divided by cell width
+    private var time = 0.0
+    private var dust: [Drifter] = []
+    private let cycle = 48.0     // seconds: open, stay open, close
+    private let closing = 7.0
+
+    init(cols: Int, rows: Int, aspect: Double) {
+        self.aspect = aspect
+        super.init(cols: cols, rows: rows)
+        dust = (0..<(self.cols * self.rows / 220)).map { _ in
+            Drifter(x: .random(in: 0..<Double(self.cols)),
+                    y: .random(in: 0..<Double(self.rows)),
+                    speed: .random(in: 0.2...0.9), phase: .random(in: 0...6.28),
+                    color: petalColors.randomElement()!)
+        }
+    }
+
+    override func plant() {
+        time = 0
+        cycleIndex += 1
+    }
+
+    private func ease(_ x: Double) -> Double {
+        let t = min(1, max(0, x))
+        return t * t * (3 - 2 * t)
+    }
+
+    override func step(_ dt: Double, theme: Theme) {
+        time += dt
+        if time >= cycle { plant() }
+        clear()
+        drawDust(dt)
+        drawFlower()
+    }
+
+    private func drawDust(_ dt: Double) {
+        for i in dust.indices {
+            dust[i].y -= dust[i].speed * dt
+            if dust[i].y < 0 { dust[i].y = Double(rows - 1) }
+            let d = dust[i]
+            let glow = sin(time * 1.3 + d.phase)
+            if glow > 0.2 {
+                put(Int(d.x), Int(d.y), glow > 0.9 ? "*" : ".", glow > 0.75 ? d.color : 13)
+            }
+        }
+    }
+
+    private func drawFlower() {
+        let cx = Double(cols - 1) / 2, cy = Double(rows - 1) / 2
+        // Distances are measured in column widths so the flower comes out round.
+        let radius = min(Double(cols), Double(rows) * aspect) * 0.40
+        let shut = ease((cycle - time) / closing)
+        let breathe = 1 + sin(time * 0.8) * 0.015
+
+        for (n, layer) in layers.enumerated() {
+            let open = ease((time - layer.delay) / 9) * shut
+            if open <= 0 { continue }
+            let size = radius * layer.size * (0.12 + 0.88 * open) * breathe
+            // Rings alternate their starting angle and twist as they unfold.
+            let turn = Double(n) * 0.35 + time * layer.spin + (1 - open) * 1.4
+            let halfWidth = Double.pi / Double(layer.petals)
+            // Closed petals are narrow and pointed; open ones are full.
+            let depth = 0.65 - 0.25 * open
+
+            for row in 0..<rows {
+                for col in 0..<cols {
+                    let dx = Double(col) - cx
+                    let dy = (Double(row) - cy) * aspect
+                    let dist = (dx * dx + dy * dy).squareRoot()
+                    if dist > size { continue }
+
+                    let angle = atan2(dy, dx) - turn
+                    let wave = abs(cos(angle * Double(layer.petals) / 2))
+                    let edge = size * (1 - depth + depth * pow(wave, 0.6))
+                    if dist > edge { continue }
+
+                    let r = dist / edge
+                    // How far this cell is from the middle line of its petal.
+                    let off = abs(remainder(angle, 2 * halfWidth))
+                    let c: Character
+                    if edge - dist < 1.5 { c = "@" }
+                    else if off * dist < 0.7 && r > 0.45 { c = "|" }
+                    else if r > 0.82 { c = ":" }
+                    else if r > 0.68 { c = "." }
+                    else if r > 0.52 { c = ":" }
+                    else { c = "*" }
+                    let pair = current.scheme.rings[n]
+                    put(col, row, c, r > 0.66 ? pair.0 : pair.1)
+                }
+            }
+        }
+
+        // The golden centre: seeds laid out on a sunflower spiral.
+        let heart = radius * 0.14 * ease((time - 4) / 6) * shut
+        if heart < 1 { return }
+        for row in 0..<rows {
+            for col in 0..<cols {
+                let dx = Double(col) - cx
+                let dy = (Double(row) - cy) * aspect
+                if (dx * dx + dy * dy).squareRoot() <= heart { chars[row * cols + col] = 32 }
+            }
+        }
+        let seeds = Int(heart * heart / 2)
+        let center = current.scheme.center
+        for i in 0..<seeds {
+            let r = heart * (Double(i) / Double(seeds)).squareRoot()
+            let a = Double(i) * 2.39996 + time * 0.15
+            let glint = sin(time * 2 + Double(i)) > 0.85
+            put(Int((cx + cos(a) * r).rounded()), Int((cy + sin(a) * r / aspect).rounded()),
+                i % 3 == 0 ? "@" : "o", glint ? 6 : (i % 2 == 0 ? center.0 : center.1))
+        }
+    }
+}
+
+// MARK: - Black hole with a glowing, swirling disk
+
+final class BlackHole: Canvas {
+    private let aspect: Double
+    private var time = 0.0
+    private var stars: [Drifter] = []
+    private var matter: [Drifter] = []   // x = distance (in shadow radii), y = angle
+
+    // Brightness ramp for characters, and colors from coolest to hottest.
+    private let ramp: [Character] = Array(".:-=+*#%@")
+    private let heat = [20, 19, 18, 24, 25, 2, 6]
+    private let tilt = -0.14     // radians
+    private let squash = 0.2     // how flat the disk looks from this angle
+
+    init(cols: Int, rows: Int, aspect: Double) {
+        self.aspect = aspect
+        super.init(cols: cols, rows: rows)
+        plant()
+    }
+
+    override func plant() {
+        let w = Double(cols), h = Double(rows)
+        stars = (0..<(cols * rows / 55)).map { _ in
+            Drifter(x: .random(in: 0..<w), y: .random(in: 0..<h),
+                    speed: .random(in: 0.5...2), phase: .random(in: 0...6.28),
+                    color: Double.random(in: 0..<1) < 0.15 ? 4 : 13)
+        }
+        matter = (0..<70).map { _ in
+            Drifter(x: .random(in: 1.5...5), y: .random(in: 0...6.28),
+                    speed: .random(in: 0.7...1.3), phase: 0, color: 0)
+        }
+    }
+
+    private var radius: Double { min(Double(cols), Double(rows) * aspect) * 0.14 }
+
+    override func step(_ dt: Double, theme: Theme) {
+        time += dt
+        clear()
+        drawStars()
+        drawHole()
+        drawMatter(dt)
+    }
+
+    // Stars near the hole appear pushed outward, as gravity bends their light.
+    private func drawStars() {
+        let cx = Double(cols - 1) / 2, cy = Double(rows - 1) / 2
+        let rs = radius
+        for s in stars {
+            let sx = (s.x + time * 0.35).truncatingRemainder(dividingBy: Double(cols))
+            let dx = sx - cx, dy = (s.y - cy) * aspect
+            let d = max(0.5, (dx * dx + dy * dy).squareRoot())
+            let bent = (d + (d * d + 8 * rs * rs).squareRoot()) / 2
+            let k = bent / d
+            let glow = sin(time * s.speed + s.phase)
+            if glow > -0.7 {
+                put(Int((cx + dx * k).rounded()), Int((cy + dy * k / aspect).rounded()),
+                    glow > 0.9 ? "*" : (glow > 0.4 ? "+" : "."), s.color)
+            }
+        }
+    }
+
+    // Two sets of spiral streaks turning at different speeds.
+    private func swirl(_ angle: Double, _ r: Double) -> Double {
+        let a = sin(2 * angle + 9 * log(r) + time * 2.2)
+        let b = sin(5 * angle + 17 * log(r) + time * 3.5)
+        return 0.72 + 0.2 * a + 0.13 * b
+    }
+
+    private func drawHole() {
+        let cx = Double(cols - 1) / 2, cy = Double(rows - 1) / 2
+        let rs = radius
+        let cosT = cos(tilt), sinT = sin(tilt)
+
+        for row in 0..<rows {
+            for col in 0..<cols {
+                let dx = Double(col) - cx
+                let dy = (Double(row) - cy) * aspect
+                // One extra column on each side so the hole doesn't look tall.
+                let x = (dx * cosT + dy * sinT) / (rs + 1)
+                let y = (dy * cosT - dx * sinT) / rs
+                let d = (x * x + y * y).squareRoot()
+                if d > 6 { continue }
+
+                var light = 0.0
+                var warmth = 0.0
+
+                // Light from the far side of the disk, bent over and under the hole.
+                let reach = 1.12 + (y < 0 ? 0.75 : 0.35) * abs(y) / max(d, 0.01)
+                if d > 1.06 && d < reach {
+                    let fade = 1 - (d - 1.06) / (reach - 1.06)
+                    light = (0.25 + 0.75 * fade) * swirl(atan2(y, x), d * 1.7)
+                    warmth = fade
+                }
+                // The thin bright ring hugging the shadow.
+                if abs(d - 1.04) * rs < 0.8 { light = 0.95; warmth = 0.95 }
+                // Nothing escapes from inside.
+                if d <= 1 {
+                    light = 0
+                    chars[row * cols + col] = 32
+                }
+
+                // The flat disk. Its near half passes in front of the shadow.
+                let v = y / squash
+                let r = (x * x + v * v).squareRoot()
+                if r > 1.35 && r < 4.4 && (y > 0 || d > 1) {
+                    let fade = min(1, (4.4 - r) / 2.6) * min(1, (r - 1.35) / 0.25)
+                    let side = 1 - 0.3 * x / r   // the side turning toward us is brighter
+                    let glow = fade * swirl(atan2(v, x), r) * side
+                    if glow > light || (y > 0 && glow > 0.12) {
+                        light = glow
+                        warmth = min(1, (4.4 - r) / 2.9 * side)
+                    }
+                }
+
+                if light < 0.08 { continue }
+                let c = ramp[min(ramp.count - 1, Int(light * Double(ramp.count)))]
+                let tone = min(heat.count - 1, max(0, Int(warmth * Double(heat.count))))
+                put(col, row, c, heat[tone])
+            }
+        }
+    }
+
+    // Clumps of gas spiralling inward, speeding up as they get closer.
+    private func drawMatter(_ dt: Double) {
+        let cx = Double(cols - 1) / 2, cy = Double(rows - 1) / 2
+        let rs = radius
+        let cosT = cos(tilt), sinT = sin(tilt)
+
+        for i in matter.indices {
+            let r = matter[i].x
+            matter[i].y += 2.6 * matter[i].speed / pow(r, 1.5) * dt
+            matter[i].x -= 0.22 * matter[i].speed / r * dt
+            if matter[i].x < 1.4 {
+                matter[i].x = .random(in: 4...5.5)
+                matter[i].y = .random(in: 0...6.28)
+            }
+            let m = matter[i]
+            for k in 0..<4 {   // a short tail behind each clump
+                let a = m.y - Double(k) * 0.07
+                let x = cos(a) * m.x, y = sin(a) * m.x * squash
+                if y < 0 && (x * x + y * y) < 1 { continue }   // hidden behind the hole
+                let dx = x * (rs + 1) * cosT - y * rs * sinT
+                let dy = x * (rs + 1) * sinT + y * rs * cosT
+                put(Int((cx + dx).rounded()), Int((cy + dy / aspect).rounded()),
+                    k == 0 ? "@" : (k == 1 ? "*" : "."),
+                    m.x < 2.2 ? 6 : (m.x < 3.2 ? 2 : 24))
+            }
+        }
+    }
+}
+
+// MARK: - Rendering
+
+final class WallpaperView: NSView {
+    var theme = Theme.auto
+    var wallpaper = Wallpaper.garden { didSet { rebuild() } }
+    private(set) var canvas: Canvas!
+    var bloomColor = BloomColor.cycle {
+        didSet { (canvas as? Bloom)?.colorChoice = bloomColor }
+    }
+    // Height of the menu bar. This strip stays one flat color with no characters,
+    // so the menu bar has no detail behind it to smear.
+    private let topInset: CGFloat
+    private let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .bold) as CTFont
+    private var glyphs = [CGGlyph](repeating: 0, count: 128)
+    private var cellW: CGFloat = 8
+    private var cellH: CGFloat = 15
+
+    init(frame: NSRect, topInset: CGFloat, wallpaper: Wallpaper, theme: Theme) {
+        self.topInset = topInset
+        super.init(frame: frame)
+        self.theme = theme
+        self.wallpaper = wallpaper   // didSet does not run inside init
+        let codes: [UniChar] = (0..<128).map { UniChar($0) }
+        CTFontGetGlyphsForCharacters(font, codes, &glyphs, 128)
+        var m = glyphs[Int(UInt8(ascii: "M"))]
+        cellW = CGFloat(CTFontGetAdvancesForGlyphs(font, .horizontal, &m, nil, 1))
+        cellH = ceil(CTFontGetAscent(font) + CTFontGetDescent(font))
+        rebuild()
+    }
+
+    private func rebuild() {
+        canvas = wallpaper.makeScene(cols: Int(ceil(bounds.width / cellW)),
+                                     rows: Int((bounds.height - topInset) / cellH),
+                                     aspect: Double(cellH / cellW))
+        (canvas as? Bloom)?.colorChoice = bloomColor
+        canvas.step(0, theme: theme)
+        needsDisplay = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isOpaque: Bool { true }
+
+    func tick(_ dt: Double) {
+        canvas.step(dt, theme: theme)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+
+        let sceneTop = bounds.height - topInset
+        if wallpaper != .garden {
+            ctx.setFillColor(rgb(0x000000))
+            ctx.fill(bounds)
+        } else {
+            let sky = theme.sky
+            // Flat fill first; this is what remains visible under the menu bar.
+            ctx.setFillColor(sky.top)
+            ctx.fill(bounds)
+            if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                         colors: [sky.bottom, sky.top] as CFArray,
+                                         locations: [0, 1]) {
+                ctx.drawLinearGradient(gradient, start: .zero,
+                                       end: CGPoint(x: 0, y: sceneTop), options: [])
+            }
+        }
+
+        // Batch glyphs by color: far faster than drawing one string per cell.
+        var batchGlyphs = [[CGGlyph]](repeating: [], count: palette.count)
+        var batchPoints = [[CGPoint]](repeating: [], count: palette.count)
+        let descent = CTFontGetDescent(font)
+
+        for row in 0..<canvas.rows {
+            let y = sceneTop - CGFloat(row + 1) * cellH + descent
+            for col in 0..<canvas.cols {
+                let i = row * canvas.cols + col
+                let ch = canvas.chars[i]
+                if ch == 32 { continue }
+                let color = Int(canvas.colors[i])
+                batchGlyphs[color].append(glyphs[Int(ch)])
+                batchPoints[color].append(CGPoint(x: CGFloat(col) * cellW, y: y))
+            }
+        }
+
+        ctx.textMatrix = .identity
+        for c in palette.indices where !batchGlyphs[c].isEmpty {
+            ctx.setFillColor(palette[c])
+            CTFontDrawGlyphs(font, batchGlyphs[c], batchPoints[c], batchGlyphs[c].count, ctx)
+        }
+    }
+}
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var loginItem: NSMenuItem!
+    private var windows: [NSWindow] = []
+    private var statusItem: NSStatusItem!
+    private var timer: Timer?
+    private var paused = false
+    private var theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .auto
+    private var wallpaper = Wallpaper(
+        rawValue: UserDefaults.standard.string(forKey: "wallpaper") ?? "") ?? .garden
+    private var themeItems: [NSMenuItem] = []
+    private var bloomMenuItem: NSMenuItem!
+    private var bloomColor = BloomColor(
+        rawValue: UserDefaults.standard.string(forKey: "bloomColor") ?? "") ?? .cycle
+    private let fps = 12.0
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildWindows()
+        buildMenu()
+
+        let t = Timer(timeInterval: 1 / fps, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.02
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(buildWindows),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    @objc private func buildWindows() {
+        windows.forEach { $0.orderOut(nil) }
+        windows = NSScreen.screens.map { screen in
+            let window = NSWindow(contentRect: screen.frame, styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            // Sits above the system wallpaper and below the desktop icons.
+            window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
+            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            window.ignoresMouseEvents = true
+            window.hasShadow = false
+            window.isReleasedWhenClosed = false
+            window.setFrame(screen.frame, display: false)
+            let view = WallpaperView(
+                frame: NSRect(origin: .zero, size: screen.frame.size),
+                topInset: max(0, screen.frame.maxY - screen.visibleFrame.maxY),
+                wallpaper: wallpaper, theme: theme)
+            view.bloomColor = bloomColor
+            view.tick(0)
+            window.contentView = view
+            window.orderFront(nil)
+            return window
+        }
+    }
+
+    private func tick() {
+        guard !paused else { return }
+        // Skip hidden desktops (covered by windows, display asleep) to save power.
+        for window in windows where window.occlusionState.contains(.visible) {
+            (window.contentView as? WallpaperView)?.tick(1 / fps)
+        }
+    }
+
+    private func buildMenu() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = "✿"
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        func add(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.target = self
+            menu.addItem(item)
+            return item
+        }
+
+        for w in Wallpaper.allCases {
+            let item = add(w.rawValue, #selector(pickWallpaper(_:)))
+            item.state = w == wallpaper ? .on : .off
+        }
+        menu.addItem(.separator())
+
+        let colorMenu = NSMenu()
+        colorMenu.autoenablesItems = false
+        for color in BloomColor.allCases {
+            let item = NSMenuItem(title: color.rawValue,
+                                  action: #selector(pickBloomColor(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = color == bloomColor ? .on : .off
+            colorMenu.addItem(item)
+        }
+        bloomMenuItem = NSMenuItem(title: "Bloom Colors", action: nil, keyEquivalent: "")
+        bloomMenuItem.submenu = colorMenu
+        bloomMenuItem.isEnabled = wallpaper == .bloom
+        menu.addItem(bloomMenuItem)
+        menu.addItem(.separator())
+
+        _ = add("Pause", #selector(togglePause(_:)), "p")
+        _ = add("Restart Animation", #selector(regrow), "r")
+        menu.addItem(.separator())
+        themeItems = Theme.allCases.map { t in
+            let item = add(t.rawValue, #selector(pickTheme(_:)))
+            item.state = t == theme ? .on : .off
+            item.isEnabled = wallpaper == .garden   // sky themes only affect the garden
+            return item
+        }
+        menu.addItem(.separator())
+        loginItem = add("Start at Login", #selector(toggleLogin))
+        menu.delegate = self
+        updateLoginItem()
+        menu.addItem(.separator())
+        _ = add("Quit Ascii World", #selector(quit), "q")
+        statusItem.menu = menu
+    }
+
+    // The setting can also be changed in System Settings, so re-read it each time.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        updateLoginItem()
+    }
+
+    private func updateLoginItem() {
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            loginItem.state = .on
+            loginItem.title = "Start at Login"
+        case .requiresApproval:
+            loginItem.state = .mixed
+            loginItem.title = "Start at Login (needs approval)"
+        default:
+            loginItem.state = .off
+            loginItem.title = "Start at Login"
+        }
+    }
+
+    @objc private func toggleLogin() {
+        let service = SMAppService.mainApp
+        do {
+            switch service.status {
+            case .enabled:
+                try service.unregister()
+            case .requiresApproval:
+                SMAppService.openSystemSettingsLoginItems()
+            default:
+                // A copy running from the disk image would be gone after a restart.
+                let path = Bundle.main.bundlePath
+                if path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") {
+                    showAlert("Move Ascii World to Applications first",
+                              "Drag the app into the Applications folder, open it from there, "
+                              + "then turn on Start at Login.")
+                    return
+                }
+                try service.register()
+                if service.status == .requiresApproval {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+            }
+        } catch {
+            showAlert("Couldn't change Start at Login", error.localizedDescription)
+        }
+        updateLoginItem()
+    }
+
+    private func showAlert(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    @objc private func togglePause(_ sender: NSMenuItem) {
+        paused.toggle()
+        sender.title = paused ? "Resume" : "Pause"
+    }
+
+    @objc private func regrow() {
+        for window in windows {
+            guard let view = window.contentView as? WallpaperView else { continue }
+            view.canvas.plant()
+            view.tick(0)
+        }
+    }
+
+    @objc private func pickWallpaper(_ sender: NSMenuItem) {
+        guard let picked = Wallpaper(rawValue: sender.title) else { return }
+        wallpaper = picked
+        UserDefaults.standard.set(picked.rawValue, forKey: "wallpaper")
+        for item in sender.menu?.items ?? [] where Wallpaper(rawValue: item.title) != nil {
+            item.state = item === sender ? .on : .off
+        }
+        themeItems.forEach { $0.isEnabled = picked == .garden }
+        bloomMenuItem.isEnabled = picked == .bloom
+        for window in windows {
+            guard let view = window.contentView as? WallpaperView else { continue }
+            view.wallpaper = picked
+        }
+    }
+
+    @objc private func pickBloomColor(_ sender: NSMenuItem) {
+        guard let picked = BloomColor(rawValue: sender.title) else { return }
+        bloomColor = picked
+        UserDefaults.standard.set(picked.rawValue, forKey: "bloomColor")
+        for item in sender.menu?.items ?? [] {
+            item.state = item === sender ? .on : .off
+        }
+        for window in windows {
+            guard let view = window.contentView as? WallpaperView else { continue }
+            view.bloomColor = picked
+            view.tick(0)
+        }
+    }
+
+    @objc private func pickTheme(_ sender: NSMenuItem) {
+        guard let picked = Theme(rawValue: sender.title) else { return }
+        theme = picked
+        UserDefaults.standard.set(picked.rawValue, forKey: "theme")
+        for item in sender.menu?.items ?? [] where Theme(rawValue: item.title) != nil {
+            item.state = item === sender ? .on : .off
+        }
+        for window in windows {
+            guard let view = window.contentView as? WallpaperView else { continue }
+            view.theme = picked
+            view.tick(0)
+        }
+    }
+
+    @objc private func quit() { NSApp.terminate(nil) }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)   // menu bar only, no Dock icon
+app.run()
