@@ -10,6 +10,7 @@ Live, colorful ASCII wallpapers for macOS, written in Swift.
 | **Bloom** | A large flower that opens, turns and closes on a black background. |
 | **Black Hole** | A swirling disk, light bending around the dark center, infalling gas and twinkling stars. |
 | **Petal Drift** | Near and far petals tumbling on a wind that swings from side to side. |
+| **Rainstorm** | Dense, slanting rain and brief branching lightning strikes against black. |
 
 ## Requirements
 
@@ -32,13 +33,14 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 
 | Menu item | What it does |
 |---|---|
-| Garden / Bloom / Black Hole / Petal Drift | Switches wallpaper |
+| Garden / Bloom / Black Hole / Petal Drift / Rainstorm | Switches wallpaper |
 | Garden Sky | Auto (follows clock), Day, Dusk or Night |
 | Bloom Colors | A color set, or Cycle Through All |
 | Black Hole Colors | Classic, Gold, Ice, Violet, Emerald or Monochrome |
 | Petal Colors | Mixed, Cherry Blossom, Autumn, Ocean Breeze, Lilac, Golden or Snow White |
+| Storm Colors | Electric Blue, Violet or Monochrome |
 | Pause / Resume | Stops or continues the animation |
-| Restart Animation | Replants the garden, restarts Bloom with the next color in the cycle, reshuffles the Black Hole's stars and gas, or scatters new petals |
+| Restart Animation | Restarts the current wallpaper's animation |
 | Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |
 | Update Automatically | Installs new releases and restarts the app. On by default. |
 | Check for Updates... | Checks now and asks before installing |

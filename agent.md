@@ -50,7 +50,7 @@ AppDelegate
  |    \- WallpaperView
  |         |- BackdropView   CAGradientLayer, changes only with the sky
  |         |- GlyphView      transparent, draws the characters
- |         \- Canvas         the simulation: Garden, Bloom, BlackHole or PetalDrift
+ |         \- Canvas         the simulation: Garden, Bloom, BlackHole, PetalDrift or Rainstorm
  |- Timer at 12 fps (exists only while not paused)
  |- NSStatusItem menu
  \- Updater
@@ -106,6 +106,11 @@ Drawing order matters: later calls overwrite earlier ones. To erase a cell, writ
 - Three depth layers, drawn far to near. Near petals are larger and faster.
 - `wind` changes direction smoothly, with a 20 s main period.
 - Each petal keeps a random `shade`, so changing the color set recolors it in place.
+
+### Rainstorm
+- Dense, individually colored ASCII rain falls at varied speeds and slants over the black background.
+- Brief branching lightning bolts appear at irregular intervals. Thunder is represented visually; the wallpaper does not play audio.
+- `StormColor` provides the rain and bolt colors.
 
 ## Menu and saved settings
 

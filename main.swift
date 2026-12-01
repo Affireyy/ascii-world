@@ -57,6 +57,7 @@ enum Wallpaper: String, CaseIterable {
     case bloom = "Bloom"
     case blackHole = "Black Hole"
     case petalDrift = "Petal Drift"
+    case rainstorm = "Rainstorm"
 
     func makeScene(cols: Int, rows: Int, aspect: Double) -> Canvas {
         switch self {
@@ -64,6 +65,7 @@ enum Wallpaper: String, CaseIterable {
         case .bloom:  return Bloom(cols: cols, rows: rows, aspect: aspect)
         case .blackHole: return BlackHole(cols: cols, rows: rows, aspect: aspect)
         case .petalDrift: return PetalDrift(cols: cols, rows: rows)
+        case .rainstorm: return Rainstorm(cols: cols, rows: rows)
         }
     }
 
@@ -74,6 +76,7 @@ enum Wallpaper: String, CaseIterable {
         case .bloom: return "Bloom Colors"
         case .blackHole: return "Black Hole Colors"
         case .petalDrift: return "Petal Colors"
+        case .rainstorm: return "Storm Colors"
         }
     }
 
@@ -84,6 +87,7 @@ enum Wallpaper: String, CaseIterable {
         case .bloom: return BloomColor.allCases.map { $0.rawValue }
         case .blackHole: return HoleColor.allCases.map { $0.rawValue }
         case .petalDrift: return PetalColor.allCases.map { $0.rawValue }
+        case .rainstorm: return StormColor.allCases.map { $0.rawValue }
         }
     }
 
@@ -93,6 +97,7 @@ enum Wallpaper: String, CaseIterable {
         case .bloom: return "bloomColor"
         case .blackHole: return "blackHoleColor"
         case .petalDrift: return "petalColor"
+        case .rainstorm: return "stormColor"
         }
     }
 
@@ -142,6 +147,20 @@ enum PetalColor: String, CaseIterable {
         case .lavender: return [3, 28, 19, 6]
         case .gold:     return [25, 2, 24, 1, 14]
         case .snow:     return [6, 27, 12]
+        }
+    }
+}
+
+enum StormColor: String, CaseIterable {
+    case electric = "Electric Blue"
+    case violet = "Violet"
+    case mono = "Monochrome"
+
+    var colors: [Int] {
+        switch self {
+        case .electric: return [0x173A63, 0x2563EB, 0x6EC6FF, 0xF8F7FF]
+        case .violet:   return [0x4C1D95, 0x6D28D9, 0xC77DFF, 0xF8F7FF]
+        case .mono:     return [0x555555, 0x999999, 0xD1D5DB, 0xFFFFFF]
         }
     }
 }
@@ -1094,6 +1113,111 @@ final class PetalDrift: Canvas {
             let y = s.y + sin(s.x * 0.08) * 1.5
             text(Int(floor(s.x)), Int(floor(y)),
                  abs(gust) > 0.75 ? "- -- ---~--- -- -" : "-  --  -", 13)
+        }
+    }
+}
+
+// MARK: - Rainstorm: dense rain and branching lightning on black
+
+final class Rainstorm: Canvas {
+    private struct Drop {
+        var x, y, speed: Double
+        let length: Int
+        let slant: Double
+        let shade: Int
+    }
+
+    private let firstInk = palette.count
+    private var drops: [Drop] = []
+    private var time = 0.0
+    private var strikeIn = Double.random(in: 2.5...6)
+    private var flash = 0.0
+    private var bolt: [(x: Int, y: Int, char: Character)] = []
+
+    override init(cols: Int, rows: Int) {
+        super.init(cols: cols, rows: rows)
+        inks += Array(repeating: rgb(0x000000), count: 4)
+        apply(option: StormColor.electric.rawValue, animated: false)
+        plant()
+    }
+
+    override func apply(option: String, animated: Bool) {
+        let choice = StormColor(rawValue: option) ?? .electric
+        for (i, hex) in choice.colors.enumerated() {
+            inks[firstInk + i] = rgb(hex)
+        }
+    }
+
+    override func plant() {
+        time = 0
+        strikeIn = Double.random(in: 2.5...6)
+        flash = 0
+        bolt.removeAll(keepingCapacity: true)
+        drops = (0..<max(80, cols * rows / 9)).map { _ in
+            Drop(x: .random(in: 0..<Double(cols)),
+                 y: .random(in: -6..<Double(rows)),
+                 speed: .random(in: 12...26),
+                 length: .random(in: 2...5),
+                 slant: .random(in: -0.35...0.35),
+                 shade: .random(in: 0..<3))
+        }
+    }
+
+    override func step(_ dt: Double) {
+        time += dt
+        clear()
+
+        for i in drops.indices {
+            drops[i].y += drops[i].speed * dt
+            drops[i].x += (sin(time * 0.35) + drops[i].slant) * dt
+            if drops[i].y > Double(rows + drops[i].length) {
+                drops[i].y = -Double.random(in: 1...Double(rows))
+                drops[i].x = .random(in: 0..<Double(cols))
+            }
+
+            let drop = drops[i]
+            for tail in 0..<drop.length {
+                let x = Int(drop.x - Double(tail) * drop.slant)
+                let y = Int(drop.y) - tail
+                let character: Character = tail == 0 ? "'" : "|"
+                let color = firstInk + min(drop.shade + (tail == 0 ? 1 : 0), 2)
+                put(x, y, character, color)
+            }
+        }
+
+        flash = max(0, flash - dt)
+        strikeIn -= dt
+        if strikeIn <= 0 {
+            makeBolt()
+            flash = Double.random(in: 0.25...0.5)
+            strikeIn = Double.random(in: 5...10)
+        }
+        if flash > 0 {
+            for cell in bolt { put(cell.x, cell.y, cell.char, firstInk + 3) }
+        }
+    }
+
+    private func makeBolt() {
+        bolt.removeAll(keepingCapacity: true)
+        var x = Int.random(in: (cols / 4)..<(max(cols / 4 + 1, cols * 3 / 4)))
+        let startY = Int.random(in: 1...max(1, rows / 4))
+        let length = Int.random(in: 6...min(16, rows - startY - 1))
+
+        for offset in 0..<length {
+            let previousX = x
+            x = min(cols - 1, max(0, x + Int.random(in: -1...1)))
+            let character: Character = x > previousX ? "\\" : (x < previousX ? "/" : "|")
+            bolt.append((x, startY + offset, character))
+        }
+
+        if let fork = bolt.dropFirst(max(1, length / 2)).first {
+            let direction = Bool.random() ? 1 : -1
+            for offset in 1...Int.random(in: 2...4) {
+                let forkX = fork.x + direction * offset
+                let forkY = fork.y + offset
+                guard forkX >= 0, forkX < cols, forkY < rows else { break }
+                bolt.append((forkX, forkY, direction > 0 ? "\\" : "/"))
+            }
         }
     }
 }
