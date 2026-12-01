@@ -1353,11 +1353,11 @@ final class JapaneseLandscape: Canvas {
         solid = Array(repeating: false, count: cols * rows)
         glows = []; lamps = []; tufts = []; sparkles = []; crowns = []
 
-        let w = cols, h = rows, cx = cols / 2
+        let w = cols, h = rows, cx = Int(Double(cols) * 0.66)
         let gy = h - 4
-        let hw0 = min(22, max(4, Int(Double(w) * 0.19)))
+        let hw0 = min(26, max(5, Int(Double(w) * 0.21)))
         let rx = max(4, Int(Double(w) * 0.17)), ry = max(3, Int(Double(h) * 0.2))
-        let leftX = max(3, Int(Double(w) * 0.15)), rightX = min(w - 4, Int(Double(w) * 0.85))
+        let leftX = max(3, Int(Double(w) * 0.14)), rightX = min(w - 2, Int(Double(w) * 0.93))
 
         drawHills(gy)
         drawGround(cx: cx, gy: gy)
@@ -1481,27 +1481,30 @@ final class JapaneseLandscape: Canvas {
     }
 
     private func drawBuilding(cx: Int, gy: Int, hw0: Int) {
-        let tiers = min(3, max(1, (gy - 7) / 6))
-        for x in (cx - hw0 - 3)...(cx + hw0 + 3) {
+        let tiers = min(3, max(1, (gy - 7) / 7))
+        // stone foundation with a second course
+        for x in (cx - hw0 - 4)...(cx + hw0 + 4) {
             stamp(x, gy, (x & 1) == 0 ? "#" : "=", Ink.stone)
         }
         for i in 0..<tiers {
-            let hw = max(3, hw0 - i * max(2, hw0 / 4))
-            let y0 = gy - 6 * (i + 1)
+            let hw = max(4, hw0 - i * max(3, hw0 / 4))
+            let y0 = gy - 7 * (i + 1)
             drawRoof(cx: cx, y0: y0, hw: hw)
             drawBalcony(cx: cx, y: y0 + 3, hw: hw, tier: i)
             drawWalls(cx: cx, y: y0 + 4, hw: hw, tier: i)
         }
-        let top = gy - 6 * tiers
+        let top = gy - 7 * tiers
         stamp(cx, top - 1, "|", Ink.roofEdge)
         stamp(cx, top - 2, "A", Ink.roofEdge)
+        stamp(cx - 1, top - 1, "~", Ink.roofEdge)
+        stamp(cx + 1, top - 1, "~", Ink.roofEdge)
     }
 
     private func drawRoof(cx: Int, y0: Int, hw: Int) {
         let ro = hw + 3
         let bands: [(half: Int, left: Character, right: Character, pat: [Character])] = [
             (max(1, ro - 5), "/", "\\", ["=", "^"]),
-            (max(2, ro - 2), "/", "\\", ["#", "="]),
+            (max(2, ro - 2), "/", "\\", ["#", "=", "#", "-"]),
             (ro, ".", ".", ["~", "-"])
         ]
         for (r, b) in bands.enumerated() {
@@ -1519,13 +1522,14 @@ final class JapaneseLandscape: Canvas {
         stamp(cx - ro - 2, y0 + 1, "\\", Ink.roofEdge)
         stamp(cx + ro + 1, y0 + 2, "_", Ink.roofEdge)
         stamp(cx + ro + 2, y0 + 1, "/", Ink.roofEdge)
-        stamp(cx - bands[0].half, y0 - 1, "'", Ink.roofEdge)
-        stamp(cx + bands[0].half, y0 - 1, "'", Ink.roofEdge)
+        stamp(cx - bands[0].half, y0 - 1, "(", Ink.roofEdge)
+        stamp(cx + bands[0].half, y0 - 1, ")", Ink.roofEdge)
     }
 
     private func drawBalcony(cx: Int, y: Int, hw: Int, tier: Int) {
         var lampXs = [cx - hw, cx + hw]
         if hw >= 8 { lampXs += [cx - hw / 2, cx + hw / 2] }
+        if hw >= 12 { lampXs.append(cx) }
         for x in (cx - hw - 1)...(cx + hw + 1) {
             if lampXs.contains(x) {
                 stamp(x, y, "O", Ink.lantern)
@@ -1541,47 +1545,56 @@ final class JapaneseLandscape: Canvas {
     }
 
     private func drawWalls(cx: Int, y: Int, hw: Int, tier: Int) {
-        for r in 0..<2 {
+        for r in 0..<3 {
             for x in (cx - hw)...(cx + hw) {
                 if x == cx - hw || x == cx + hw { stamp(x, y + r, "|", Ink.wood) }
                 else { stamp(x, y + r, noise(x, y + r, tier) % 3 == 0 ? ":" : ".", Ink.plaster) }
             }
         }
-        let n = max(1, (2 * hw) / 4)
-        let sx = cx - (n * 4 - 1) / 2
-        let kinds: [[String]] = [["+-+", "|#|"], [".-.", "(*)"], ["[=]", "[=]"], ["/^\\", "|=|"]]
+        let n = max(1, (2 * hw) / 7)
+        let sx = cx - (n * 7 - 2) / 2
+        let kinds: [[String]] = [
+            ["+---+", "|#|#|", "+---+"],
+            [" .-. ", "( # )", " '-' "],
+            ["[=|=]", "[=|=]", "\"@\"@\""],
+            [" /^\\ ", "|###|", "|###|"]
+        ]
         for k in 0..<n {
-            let x = sx + k * 4
-            let art = (tier == 0 && k == n / 2) ? ["/-\\", "|#|"] : kinds[noise(k, tier, 3) % 4]
+            let x = sx + k * 7
+            let door = tier == 0 && k == n / 2
+            let art = door ? ["/---\\", "~~~~~", "|###|"] : kinds[(noise(k, tier, 3) + k) % 4]
             var cells: [Int] = []
             for (r, line) in art.enumerated() {
                 var column = x
                 for c in line {
-                    let lit = "#=*".contains(c)
-                    stamp(column, y + r, c, lit ? Ink.window : Ink.wood)
+                    let lit = c == "#" || c == "="
+                    let color = lit ? Ink.window : c == "@" ? [0, 7][(k + r) % 2] : c == "\"" ? 9 : c == "~" ? Ink.roof : Ink.wood
+                    stamp(column, y + r, c, color)
                     if lit, column >= 0, column < cols, y + r >= 1, y + r < rows { cells.append((y + r) * cols + column) }
                     column += 1
                 }
             }
+            if k < n - 1 { for r in 0..<3 { stamp(x + 5, y + r, "|", Ink.wood) } }
             glows.append(Glow(cells: cells, phase: Double(noise(k, tier, 9) % 628) / 100))
         }
     }
 
     // Stone lanterns, shrubs and fences in front of the trees.
     private func drawDecor(cx: Int, gy: Int, hw0: Int, leftX: Int, rightX: Int) {
-        let toroGap = hw0 + 6
-        let big = cols >= 44
-        if big {
+        let toroGap = hw0 + 7
+        if cols >= 44 {
             for side in [-1, 1] {
                 let x = cx + side * toroGap
+                if x < 3 || x > cols - 5 || (side > 0 && x > rightX - 7) { continue }
                 stampText(x - 1, gy - 1, "/^\\", Ink.stone)
                 stampText(x - 1, gy, "|O|", Ink.stone)
                 stampText(x - 1, gy + 1, "_|_", Ink.stone)
                 stamp(x, gy, "O", Ink.lantern)
-                if x >= 0, x < cols, gy >= 1 { lamps.append((index: gy * cols + x, phase: Double(x))) }
+                lamps.append((index: gy * cols + x, phase: Double(x)))
             }
-            // low bamboo fences between the trees and the lanterns
-            for (a, b) in [(leftX + 4, cx - toroGap - 3), (cx + toroGap + 3, rightX - 4)] where b - a >= 5 {
+            // low bamboo fence between the left tree and the lantern
+            let a = leftX + 4, b = cx - toroGap - 3
+            if b - a >= 5 {
                 for x in a...b {
                     let post = x % 3 == 0
                     stamp(x, gy - 1, post ? "+" : "=", post ? Ink.wood : Ink.woodLight, solid: false)
@@ -1591,7 +1604,7 @@ final class JapaneseLandscape: Canvas {
         }
         // azalea bushes
         let bush = [" .o*o. ", "(@*@o*)", "\"\"\"\"\"\"\""]
-        for bx in [cx - hw0 - 12, cx + hw0 + 12] where bx >= 3 && bx < cols - 4 {
+        for bx in [cx - hw0 - 15, cx + hw0 + 5] where bx >= 3 && bx < cols - 4 {
             for (j, line) in bush.enumerated() {
                 var column = bx - 3
                 for c in line {

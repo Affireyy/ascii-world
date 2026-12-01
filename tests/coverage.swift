@@ -67,6 +67,9 @@ private extension JapaneseLandscape {
         }.count
         require(leftBlooms > 100 && rightBlooms > 100, "Both trees must have large blossom canopies")
         require(solid.filter { $0 }.count > 300, "The central building must be substantial")
+        let leftBuilding = solid.indices.filter { $0 % cols < cols / 2 && solid[$0] }.count
+        let rightBuilding = solid.indices.filter { $0 % cols >= cols / 2 && solid[$0] }.count
+        require(rightBuilding > leftBuilding * 2, "The building must be positioned to the right of center")
     }
 }
 
