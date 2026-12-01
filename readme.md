@@ -38,7 +38,7 @@ Rain streams diagonally under a shifting wind, with brighter, more frequent bran
 
 ### Japanese Landscape
 
-A large lantern-lit pagoda is framed by two sakura trees, with drifting petals, clouds and a sky that follows the time of day.
+A lantern-lit, tiered building is framed by two sakura trees and a garden, with drifting petals, clouds, fireflies and a sky that follows the time of day.
 
 ![Animated Japanese Landscape wallpaper](previews/japanese-landscape.gif)
 

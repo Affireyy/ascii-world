@@ -1249,240 +1249,465 @@ final class Rainstorm: Canvas {
 // MARK: - Japanese Landscape
 
 final class JapaneseLandscape: Canvas {
-    private struct Petal {
-        var x, y, speed, phase: Double
-        let shade: Int
+    // Colors added after the shared palette.
+    private enum Ink {
+        static let roof = palette.count
+        static let roofEdge = roof + 1
+        static let wood = roof + 2
+        static let woodLight = roof + 3
+        static let plaster = roof + 4
+        static let lantern = roof + 5
+        static let lanternHi = roof + 6
+        static let window = roof + 7
+        static let windowAlt = roof + 8
+        static let trunk = roof + 9
+        static let stone = roof + 10
+        static let path = roof + 11
+        static let blossom = roof + 12
     }
 
-    private let firstInk = palette.count
-    private var petals: [Petal] = []
-    private var landscapeChars: [UInt8] = []
-    private var landscapeColors: [UInt8] = []
-    private var landscapeMask: [Bool] = []
-    private var time = 0.0
+    private struct Mote { var x: Double; var y: Double; var speed: Double; var phase: Double; var color: Int }
+    private struct Cloud { var x: Double; let y: Int; let speed: Double; let art: [String] }
+    private struct Glow { let cells: [Int]; let phase: Double }
+    private struct Tuft { let index: Int; let a: UInt8; let b: UInt8; let phase: Double }
+    private struct Spot { let x: Double; let y: Double; let phase: Double; let speed: Double }
+    private struct Crown { let x: Double; let y: Double; let rx: Double; let ry: Double }
+
     private var theme = Theme.auto
     private(set) var mode = Theme.night
+    private var tinted: Theme?
+    private var time = 0.0
+
+    // Everything that never moves is drawn once into these.
+    private var baseChars: [UInt8] = []
+    private var baseColors: [UInt8] = []
+    private var solid: [Bool] = []          // building cells: nothing drifts over them
+
+    private var glows: [Glow] = []
+    private var lamps: [(index: Int, phase: Double)] = []
+    private var tufts: [Tuft] = []
+    private var sparkles: [(index: Int, phase: Double)] = []
+    private var crowns: [Crown] = []
+    private var petals: [Mote] = []
+    private var clouds: [Cloud] = []
+    private var stars: [Spot] = []
+    private var flies: [Spot] = []
+
+    private let cloudArt: [[String]] = [
+        ["    .--.     ", " .-(    ).-.  ", "(___.__)___)  "],
+        ["  .--.   ", "-(    )- ", "  `--'   "],
+        ["   _.-~-._   ", " (         ) ", "  `-.___.-'  "]
+    ]
 
     override init(cols: Int, rows: Int) {
         super.init(cols: cols, rows: rows)
-        inks += [rgb(0x8393A9), rgb(0x8293A5), rgb(0xDCC8B5),
-                 rgb(0xAF7C82), rgb(0xD65D89), rgb(0xFFB4CE), rgb(0x8B9F83)]
-        prepareLandscape()
+        inks.append(contentsOf: [
+            rgb(0xB9473F), rgb(0xE8C07A), rgb(0x8A5A3C), rgb(0xC48A5A), rgb(0x9C8B73),
+            rgb(0xFF9F45), rgb(0xFFE08A), rgb(0xFFD27A), rgb(0xFFAE55), rgb(0x6B4533),
+            rgb(0x9AA0A6), rgb(0xC9B48F), rgb(0xFFA8C8)
+        ])
         plant()
     }
 
     override func apply(option: String, animated: Bool) {
         theme = Theme(rawValue: option) ?? .auto
+        mode = theme.resolved
+        tint(mode)
+    }
+
+    // Windows and lanterns look pale by day and glow once it darkens.
+    private func tint(_ m: Theme) {
+        let day = m == .day
+        inks[Ink.window] = rgb(day ? 0xF3E7C8 : 0xFFD27A)
+        inks[Ink.windowAlt] = rgb(day ? 0xD9CBA6 : 0xFFAE55)
+        inks[Ink.lantern] = rgb(day ? 0xE0713A : 0xFF9F45)
+        inks[Ink.lanternHi] = rgb(day ? 0xF2A65A : 0xFFE08A)
+        tinted = m
+    }
+
+    private func noise(_ x: Int, _ y: Int, _ salt: Int = 0) -> Int {
+        var n = x &* 374761393 &+ y &* 668265263 &+ salt &* 1442695041
+        n = (n ^ (n >> 13)) &* 1274126177
+        return (n ^ (n >> 16)) & 0x7fffffff
+    }
+
+    // Row 0 stays empty so nothing sits under the menu bar.
+    private func stamp(_ x: Int, _ y: Int, _ c: Character, _ color: Int, solid s: Bool = true) {
+        guard x >= 0, x < cols, y >= 1, y < rows else { return }
+        put(x, y, c, color)
+        if s { solid[y * cols + x] = true }
+    }
+
+    private func stampText(_ x: Int, _ y: Int, _ t: String, _ color: Int, solid s: Bool = true) {
+        var column = x
+        for c in t {
+            if c != " " { stamp(column, y, c, color, solid: s) }
+            column += 1
+        }
     }
 
     override func plant() {
         time = 0
-        petals = (0..<max(8, cols * rows / 260)).map { _ in
-            Petal(x: .random(in: 0..<Double(cols)), y: .random(in: 0..<Double(rows)),
-                  speed: .random(in: 0.5...1.4), phase: .random(in: 0...(2 * .pi)),
-                  shade: .random(in: 0...1))
-        }
-    }
-
-    override func step(_ dt: Double) {
-        time += dt
-        mode = theme.resolved
         clear()
-        drawSky()
-        for i in landscapeMask.indices where landscapeMask[i] {
-            chars[i] = landscapeChars[i]
-            colors[i] = landscapeColors[i]
-        }
-        drawPetals(dt)
-    }
+        for i in colors.indices { colors[i] = 0 }
+        solid = Array(repeating: false, count: cols * rows)
+        glows = []; lamps = []; tufts = []; sparkles = []; crowns = []
 
-    private func prepareLandscape() {
-        landscapeMask = Array(repeating: false, count: chars.count)
-        drawMountains()
-        drawGround()
-        drawPagoda(center: cols / 2, ground: rows * 89 / 100)
-        drawSakura(center: cols * 15 / 100, ground: rows * 93 / 100, variant: 0)
-        drawSakura(center: cols * 85 / 100, ground: rows * 93 / 100, variant: 1)
-        drawForeground()
-        for i in chars.indices where chars[i] != 32 { landscapeMask[i] = true }
-        landscapeChars = chars
-        landscapeColors = colors
-    }
+        let w = cols, h = rows, cx = cols / 2
+        let gy = h - 4
+        let hw0 = min(22, max(4, Int(Double(w) * 0.19)))
+        let rx = max(4, Int(Double(w) * 0.17)), ry = max(3, Int(Double(h) * 0.2))
+        let leftX = max(3, Int(Double(w) * 0.15)), rightX = min(w - 4, Int(Double(w) * 0.85))
 
-    private func drawSky() {
-        if mode != .day {
-            for i in 0..<max(8, cols * rows / 260) {
-                let x = (i * 43 + 17) % cols
-                let y = (i * 19 + 3) % max(1, rows / 2)
-                let bright = sin(time * 0.7 + Double(i) * 2.3) > 0.7
-                put(x, y, bright ? "+" : ".", bright ? 12 : 13)
+        drawHills(gy)
+        drawGround(cx: cx, gy: gy)
+        drawTree(leftX, lean: 1, base: h - 3, rx: rx, ry: ry, salt: 1)
+        drawTree(rightX, lean: -1, base: h - 3, rx: rx, ry: ry, salt: 2)
+        drawBuilding(cx: cx, gy: gy, hw0: hw0)
+        drawDecor(cx: cx, gy: gy, hw0: hw0, leftX: leftX, rightX: rightX)
+
+        baseChars = chars
+        baseColors = colors
+
+        // Moving things.
+        petals = (0..<max(8, w * h / 70)).map { _ in
+            var p = Mote(x: Double.random(in: 0..<Double(w)), y: Double.random(in: 1..<Double(h - 1)),
+                         speed: Double.random(in: 1.0...2.6), phase: Double.random(in: 0..<6.28),
+                         color: [26, 7, 0, 6, 26][Int.random(in: 0..<5)])
+            if let c = crowns.randomElement(), Bool.random() {
+                p.x = c.x + Double.random(in: -c.rx...c.rx)
             }
+            return p
         }
-        let orb = mode == .night ? [" .--. ", "(  _ )", " '--' "] :
-                                  [" \\ | / ", "-(   )-", " / | \\ "]
-        for (y, line) in orb.enumerated() {
-            text(cols * 78 / 100, 2 + y, line, 14)
+        clouds = (0..<max(2, w / 38)).map { _ in
+            Cloud(x: Double.random(in: 0..<Double(w)), y: Int.random(in: 2...max(2, h / 5)),
+                  speed: Double.random(in: 0.3...0.9), art: cloudArt.randomElement()!)
         }
-        let clouds = ["   .--.   ", ".-(    ). ", "(__.__.__)"]
-        for i in 0..<max(2, cols / 75) {
-            let span = Double(cols + 14)
-            let x = Int((Double(i * cols / max(2, cols / 75)) + time * (0.25 + Double(i) * 0.06))
-                .truncatingRemainder(dividingBy: span)) - 12
-            let y = 3 + (i * 5) % max(1, rows / 5)
-            for (offset, line) in clouds.enumerated() { text(x, y + offset, line, 13) }
+        stars = (0..<max(6, w * h / 90)).map { _ in
+            Spot(x: Double.random(in: 0..<Double(w)), y: Double.random(in: 1..<max(2, Double(h) * 0.4)),
+                 phase: Double.random(in: 0..<6.28), speed: Double.random(in: 0.5...2))
         }
-    }
-
-    private func drawMountains() {
-        let peakX = cols * 49 / 100
-        let peakY = max(6, rows * 30 / 100)
-        let baseY = rows * 73 / 100
-        let halfWidth = max(6, cols * 24 / 100)
-        for x in max(0, peakX - halfWidth)...min(cols - 1, peakX + halfWidth) {
-            let distance = abs(x - peakX)
-            let y = peakY + distance * max(1, baseY - peakY) / halfWidth
-            put(x, y, x < peakX ? "/" : (x == peakX ? "^" : "\\"), firstInk)
-            if distance < halfWidth / 4 && y + 1 < baseY {
-                put(x, y + 1, distance % 3 == 0 ? "'" : ".", 27)
-            }
-            if distance > halfWidth / 4 && distance % 8 == 0 && y + 2 < baseY {
-                text(x - 1, y + 2, x < peakX ? "/'" : "'\\", firstInk)
-            }
+        flies = (0..<max(4, w / 18)).map { _ in
+            Spot(x: Double.random(in: 0..<Double(w)), y: Double.random(in: Double(max(2, gy - 4))..<Double(max(gy - 3, gy))),
+                 phase: Double.random(in: 0..<6.28), speed: Double.random(in: 0.4...1.0))
         }
     }
 
-    private func drawGround() {
-        let horizon = rows * 91 / 100
+    // MARK: static scenery
+
+    private func drawHills(_ gy: Int) {
         for x in 0..<cols {
-            let y = min(rows - 1, horizon + Int(sin(Double(x) * 0.07)))
-            put(x, y, x % 5 == 0 ? "w" : "_", firstInk + 6)
-            if x % 13 < 5 && y + 2 < rows {
-                put(x, y + 2, "~", 4)
+            let fx = Double(x)
+            let far = gy - 6 - Int(2.0 * sin(fx * 0.07 + 1.0) + 1.5 * sin(fx * 0.19))
+            let near = gy - 3 - Int(1.5 * sin(fx * 0.11 + 4.0) + sin(fx * 0.3))
+            stamp(x, far, "~", 16, solid: false)
+            var y = far + 1
+            while y < gy {
+                if y == near { stamp(x, y, "^", 17, solid: false) }
+                else if y > near { if noise(x, y, 4) % 4 == 0 { stamp(x, y, ".", 17, solid: false) } }
+                else if noise(x, y, 6) % 3 == 0 { stamp(x, y, ":", 16, solid: false) }
+                y += 1
             }
         }
     }
 
-    private func drawPagoda(center: Int, ground: Int) {
-        let floorHeight = max(4, min(7, rows / 7))
-        let floors = max(2, min(5, (ground - 3) / floorHeight))
-        let initialHalfWidth = max(3, min(25, cols * 17 / 100))
-        let top = ground - floors * floorHeight
-        text(center - 2, top - 2, " _|_ ", firstInk + 1)
-        put(center, top - 3, "|", firstInk + 1)
-        for floor in 0..<floors {
-            let half = initialHalfWidth + floor
-            let y = top + floor * floorHeight
-            // Erase distant outlines behind the open parts of the building.
-            for row in max(0, y)...min(rows - 1, y + floorHeight - 1) {
-                for x in max(0, center - half - 2)...min(cols - 1, center + half + 2) {
-                    chars[row * cols + x] = 32
-                    landscapeMask[row * cols + x] = true
-                }
-            }
-            put(center - half, y, "/", firstInk + 1)
-            put(center + half, y, "\\", firstInk + 1)
-            for x in (center - half + 1)..<(center + half) {
-                put(x, y, "_", firstInk + 1)
-            }
-            put(center - half - 2, y + 1, "\\", firstInk + 1)
-            put(center + half + 2, y + 1, "/", firstInk + 1)
-            for x in (center - half - 1)...(center + half + 1) {
-                put(x, y + 1, (x - center).isMultiple(of: 3) ? "+" : "=", firstInk + 1)
-            }
-            for row in 2..<floorHeight {
-                put(center - half + 1, y + row, "|", firstInk + 3)
-                put(center + half - 1, y + row, "|", firstInk + 3)
-                for x in (center - half + 2)..<(center + half - 1) {
-                    let relative = x - (center - half + 2)
-                    let frame = relative % 6 == 0
-                    let sill = row == floorHeight - 1
-                    put(x, y + row, sill ? "_" : (frame ? "|" : ":"),
-                        sill ? firstInk + 2 : (frame ? firstInk + 3 : 14))
-                }
-            }
-            if cols >= 90 && floor < floors - 1 {
-                put(center - half - 1, y + 2, "o", 1)
-                put(center + half + 1, y + 2, "o", 1)
-            }
-        }
-        let half = initialHalfWidth + floors - 1
-        let base = max(ground, rows * 91 / 100)
-        for y in ground..<base {
-            for x in max(0, center - half + 1)...min(cols - 1, center + half - 1) {
-                chars[y * cols + x] = 32
-                landscapeMask[y * cols + x] = true
-            }
-            put(center - half + 1, y, "|", firstInk + 3)
-            put(center + half - 1, y, "|", firstInk + 3)
-            if y == ground {
-                for x in (center - half + 2)..<(center + half - 1) {
-                    put(x, y, "_", firstInk + 2)
-                }
-            }
-        }
-        for x in (center - half)...(center + half) {
-            put(x, base, "=", firstInk + 2)
-        }
-    }
-
-    private func drawSakura(center: Int, ground: Int, variant: Int) {
-        let height = max(5, min(rows * (variant == 0 ? 50 : 44) / 100, ground - 2))
-        let crown = ground - height
-        for y in crown...ground {
-            put(center, y, "|", firstInk + 3)
-            if y > crown + height / 2 { put(center + 1, y, "|", firstInk + 3) }
-        }
-        for i in 1...max(2, height / 2) {
-            put(center - i, crown + height / 2 - i / 2, "/", firstInk + 3)
-            put(center + i, crown + height / 2 - i / 2, "\\", firstInk + 3)
-        }
-        let radiusX = max(3, min(24, cols * (variant == 0 ? 10 : 9) / 100))
-        let radiusY = max(2, min(9, rows / 6))
-        for cluster in -1...1 {
-            let cx = center + cluster * radiusX / 2
-            let cy = crown + abs(cluster)
-            for dy in -radiusY...radiusY {
-                for dx in -radiusX...radiusX {
-                    let shape = Double(dx * dx) / Double(radiusX * radiusX) +
-                                Double(dy * dy) / Double(radiusY * radiusY)
-                    let hash = abs((dx + radiusX) * 31 + (dy + radiusY) * 17 +
-                                   cluster * 13 + center + variant * 23)
-                    if shape <= 1 && hash % 7 != 0 {
-                        let glyph: Character = hash % 5 == 0 ? "@" : (hash % 3 == 0 ? "*" : ".")
-                        put(cx + dx, cy + dy, glyph, firstInk + 4 + hash % 2)
+    private func drawGround(cx: Int, gy: Int) {
+        let grass: [Character] = [",", "\"", "'", ",", ";"]
+        for y in (gy + 1)..<rows {
+            let depth = y - gy
+            for x in 0..<cols {
+                let n = noise(x, y, 5)
+                let dist = abs(x - cx)
+                if dist <= 2 + depth * 2 {
+                    let edge = dist >= 1 + depth * 2
+                    stamp(x, y, edge ? "#" : ((x + y) & 1 == 0 ? "=" : "-"), edge ? Ink.stone : Ink.path, solid: false)
+                } else if n % 13 == 0 {
+                    stamp(x, y, ",", [26, 7, 0, 6][(n / 13) % 4], solid: false)
+                } else {
+                    let c = grass[n % 5]
+                    stamp(x, y, c, 8 + (n / 5) % 4, solid: false)
+                    if n % 6 == 0 {
+                        tufts.append(Tuft(index: y * cols + x, a: c.asciiValue ?? 44,
+                                          b: UInt8(ascii: n % 12 == 0 ? "`" : ";"), phase: Double(n % 628) / 100))
                     }
                 }
             }
         }
     }
 
-    private func drawForeground() {
-        guard cols >= 90 && rows >= 26 else { return }
-        let ground = rows * 91 / 100
-        for x in stride(from: 4, to: cols - 3, by: 13) {
-            if rows >= 38 && abs(x - cols * 76 / 100) < 11 { continue }
-            let y = min(rows - 1, ground + 1 + (x / 13) % 2)
-            text(x, y, x % 2 == 0 ? "w^w" : "\\|/", firstInk + 6)
-            put(x + 1, y - 1, x % 3 == 0 ? "*" : ".", firstInk + 5)
+    private func drawTree(_ tx: Int, lean: Int, base: Int, rx: Int, ry: Int, salt: Int) {
+        let trunkH = max(4, rows * 3 / 8)
+        func trunkX(_ k: Int) -> Int {
+            tx + lean * Int((Double(k) * 0.16 + 1.6 * sin(Double(k) * 0.5)).rounded())
         }
-        if rows >= 38 {
-            let bridge = ["  _.-'---'-._  ", "_/|_|_|_|_|_|\\_", "  ~  ~   ~  ~  "]
-            for (row, line) in bridge.enumerated() {
-                text(cols * 76 / 100 - 7, min(rows - 3, ground + 1) + row, line,
-                     row == 2 ? 4 : firstInk + 2)
+        for k in 0..<trunkH {
+            let y = base - k, x = trunkX(k)
+            if k < 2 { stampText(x - 2, y, "/||\\", Ink.trunk, solid: false) }
+            else { stampText(x - 1, y, k % 2 == 0 ? "(|" : "|)", Ink.trunk, solid: false) }
+        }
+        for kb in [trunkH * 6 / 10, trunkH * 8 / 10] where kb > 1 {
+            let bx = trunkX(kb), by = base - kb
+            for j in 1...4 {
+                stamp(bx + lean * (j + 1), by - j, lean > 0 ? "/" : "\\", Ink.trunk, solid: false)
+                stamp(bx - lean * (j + 1), by - j, lean > 0 ? "\\" : "/", Ink.trunk, solid: false)
+            }
+        }
+        let ccx = trunkX(trunkH - 1) + lean * (rx / 3)
+        let ccy = max(ry + 1, base - trunkH - ry / 2 + 1)
+        crowns.append(Crown(x: Double(ccx), y: Double(ccy), rx: Double(rx), ry: Double(ry)))
+        let marks: [Character] = ["@", "*", "o", "O", "&", "8", "%", "@", "*", "o"]
+        for yy in (ccy - ry)...(ccy + ry) {
+            let dy = Double(yy - ccy) / Double(ry)
+            for xx in (ccx - rx)...(ccx + rx) {
+                let dx = Double(xx - ccx) / Double(rx)
+                let r2 = dx * dx + dy * dy
+                if r2 > 1 { continue }
+                if Double(noise(xx, yy, salt + 7) % 100) / 100 > 1.1 - 0.75 * r2 { continue }
+                let n = noise(xx, yy, salt)
+                let v = Double(n % 100) / 100 * 0.6 - dy * 0.5 + 0.1
+                let color = v > 0.62 ? 6 : v > 0.42 ? 26 : v > 0.22 ? 7 : v > 0.05 ? Ink.blossom : 0
+                stamp(xx, yy, marks[(n / 100) % marks.count], color, solid: false)
+                if xx >= 0, xx < cols, yy >= 1, yy < rows, noise(xx, yy, salt + 3) % 13 == 0 {
+                    sparkles.append((index: yy * cols + xx, phase: Double(n % 628) / 100))
+                }
+            }
+        }
+        for xx in (ccx - rx)...(ccx + rx) where noise(xx, 0, salt) % 4 == 0 {
+            let dx = Double(xx - ccx) / Double(rx)
+            let bottom = ccy + Int(Double(ry) * (1 - dx * dx).squareRoot())
+            stamp(xx, bottom + 1, "'", 26, solid: false)
+            if noise(xx, 1, salt) % 2 == 0 { stamp(xx, bottom + 2, ".", 26, solid: false) }
+        }
+    }
+
+    private func drawBuilding(cx: Int, gy: Int, hw0: Int) {
+        let tiers = min(3, max(1, (gy - 7) / 6))
+        for x in (cx - hw0 - 3)...(cx + hw0 + 3) {
+            stamp(x, gy, (x & 1) == 0 ? "#" : "=", Ink.stone)
+        }
+        for i in 0..<tiers {
+            let hw = max(3, hw0 - i * max(2, hw0 / 4))
+            let y0 = gy - 6 * (i + 1)
+            drawRoof(cx: cx, y0: y0, hw: hw)
+            drawBalcony(cx: cx, y: y0 + 3, hw: hw, tier: i)
+            drawWalls(cx: cx, y: y0 + 4, hw: hw, tier: i)
+        }
+        let top = gy - 6 * tiers
+        stamp(cx, top - 1, "|", Ink.roofEdge)
+        stamp(cx, top - 2, "A", Ink.roofEdge)
+    }
+
+    private func drawRoof(cx: Int, y0: Int, hw: Int) {
+        let ro = hw + 3
+        let bands: [(half: Int, left: Character, right: Character, pat: [Character])] = [
+            (max(1, ro - 5), "/", "\\", ["=", "^"]),
+            (max(2, ro - 2), "/", "\\", ["#", "="]),
+            (ro, ".", ".", ["~", "-"])
+        ]
+        for (r, b) in bands.enumerated() {
+            let y = y0 + r
+            let edge = r == 2 ? Ink.roofEdge : Ink.roof
+            for x in (cx - b.half)...(cx + b.half) {
+                let k = x - (cx - b.half)
+                if k == 0 { stamp(x, y, b.left, Ink.roofEdge) }
+                else if x == cx + b.half { stamp(x, y, b.right, Ink.roofEdge) }
+                else { stamp(x, y, b.pat[(k + r) % b.pat.count], edge) }
+            }
+        }
+        // upturned eave tips and ridge ornaments
+        stamp(cx - ro - 1, y0 + 2, "_", Ink.roofEdge)
+        stamp(cx - ro - 2, y0 + 1, "\\", Ink.roofEdge)
+        stamp(cx + ro + 1, y0 + 2, "_", Ink.roofEdge)
+        stamp(cx + ro + 2, y0 + 1, "/", Ink.roofEdge)
+        stamp(cx - bands[0].half, y0 - 1, "'", Ink.roofEdge)
+        stamp(cx + bands[0].half, y0 - 1, "'", Ink.roofEdge)
+    }
+
+    private func drawBalcony(cx: Int, y: Int, hw: Int, tier: Int) {
+        var lampXs = [cx - hw, cx + hw]
+        if hw >= 8 { lampXs += [cx - hw / 2, cx + hw / 2] }
+        for x in (cx - hw - 1)...(cx + hw + 1) {
+            if lampXs.contains(x) {
+                stamp(x, y, "O", Ink.lantern)
+                if y >= 1, y < rows, x >= 0, x < cols {
+                    lamps.append((index: y * cols + x, phase: Double(noise(x, tier, 8) % 628) / 100))
+                }
+            } else if (x - cx) % 3 == 0 {
+                stamp(x, y, "|", Ink.wood)
+            } else {
+                stamp(x, y, "=", Ink.woodLight)
+            }
+        }
+    }
+
+    private func drawWalls(cx: Int, y: Int, hw: Int, tier: Int) {
+        for r in 0..<2 {
+            for x in (cx - hw)...(cx + hw) {
+                if x == cx - hw || x == cx + hw { stamp(x, y + r, "|", Ink.wood) }
+                else { stamp(x, y + r, noise(x, y + r, tier) % 3 == 0 ? ":" : ".", Ink.plaster) }
+            }
+        }
+        let n = max(1, (2 * hw) / 4)
+        let sx = cx - (n * 4 - 1) / 2
+        let kinds: [[String]] = [["+-+", "|#|"], [".-.", "(*)"], ["[=]", "[=]"], ["/^\\", "|=|"]]
+        for k in 0..<n {
+            let x = sx + k * 4
+            let art = (tier == 0 && k == n / 2) ? ["/-\\", "|#|"] : kinds[noise(k, tier, 3) % 4]
+            var cells: [Int] = []
+            for (r, line) in art.enumerated() {
+                var column = x
+                for c in line {
+                    let lit = "#=*".contains(c)
+                    stamp(column, y + r, c, lit ? Ink.window : Ink.wood)
+                    if lit, column >= 0, column < cols, y + r >= 1, y + r < rows { cells.append((y + r) * cols + column) }
+                    column += 1
+                }
+            }
+            glows.append(Glow(cells: cells, phase: Double(noise(k, tier, 9) % 628) / 100))
+        }
+    }
+
+    // Stone lanterns, shrubs and fences in front of the trees.
+    private func drawDecor(cx: Int, gy: Int, hw0: Int, leftX: Int, rightX: Int) {
+        let toroGap = hw0 + 6
+        let big = cols >= 44
+        if big {
+            for side in [-1, 1] {
+                let x = cx + side * toroGap
+                stampText(x - 1, gy - 1, "/^\\", Ink.stone)
+                stampText(x - 1, gy, "|O|", Ink.stone)
+                stampText(x - 1, gy + 1, "_|_", Ink.stone)
+                stamp(x, gy, "O", Ink.lantern)
+                if x >= 0, x < cols, gy >= 1 { lamps.append((index: gy * cols + x, phase: Double(x))) }
+            }
+            // low bamboo fences between the trees and the lanterns
+            for (a, b) in [(leftX + 4, cx - toroGap - 3), (cx + toroGap + 3, rightX - 4)] where b - a >= 5 {
+                for x in a...b {
+                    let post = x % 3 == 0
+                    stamp(x, gy - 1, post ? "+" : "=", post ? Ink.wood : Ink.woodLight, solid: false)
+                    if post { stamp(x, gy, "|", Ink.wood, solid: false) }
+                }
+            }
+        }
+        // azalea bushes
+        let bush = [" .o*o. ", "(@*@o*)", "\"\"\"\"\"\"\""]
+        for bx in [cx - hw0 - 12, cx + hw0 + 12] where bx >= 3 && bx < cols - 4 {
+            for (j, line) in bush.enumerated() {
+                var column = bx - 3
+                for c in line {
+                    let n = noise(column, j, 11)
+                    if c != " " { stamp(column, rows - 3 + j, c, "@*o".contains(c) ? [0, 7, 5, 26][n % 4] : 9, solid: false) }
+                    column += 1
+                }
+            }
+        }
+    }
+
+    // MARK: animation
+
+    override func step(_ dt: Double) {
+        time += dt
+        mode = theme.resolved
+        if tinted != mode { tint(mode) }
+        chars = baseChars
+        colors = baseColors
+
+        drawSky(dt)
+        for g in glows {
+            let c = UInt8(sin(time * 0.9 + g.phase) > 0.55 ? Ink.windowAlt : Ink.window)
+            for i in g.cells { colors[i] = c }
+        }
+        for l in lamps {
+            let f = sin(time * 2.3 + l.phase) + 0.5 * sin(time * 5.7 + l.phase * 2)
+            colors[l.index] = UInt8(f > 0.4 ? Ink.lanternHi : Ink.lantern)
+        }
+        for t in tufts where !solid[t.index] && baseChars[t.index] == t.a {
+            chars[t.index] = sin(time * 1.6 + t.phase) > 0 ? t.a : t.b
+        }
+        for s in sparkles where !solid[s.index] && sin(time * 1.3 + s.phase) > 0.9 {
+            chars[s.index] = UInt8(ascii: "*")
+            colors[s.index] = 6
+        }
+        if mode != .day {
+            for f in flies where sin(time * 2 + f.phase) > -0.2 {
+                let x = f.x + sin(time * f.speed + f.phase) * 4
+                let y = f.y + sin(time * f.speed * 1.3 + f.phase * 2) * 1.5
+                skyPut(Int(x.rounded()), Int(y.rounded()), sin(time * 6 + f.phase) > 0 ? "*" : ".", 15)
+            }
+        }
+        drawPetals(dt)
+    }
+
+    // Only fills cells the scenery left empty, so the sky stays behind everything.
+    private func skyPut(_ x: Int, _ y: Int, _ c: Character, _ color: Int) {
+        guard x >= 0, x < cols, y >= 1, y < rows, chars[y * cols + x] == 32 else { return }
+        put(x, y, c, color)
+    }
+
+    private func drawSky(_ dt: Double) {
+        let ox = Int(Double(cols) * 0.68) - 2
+        let orb: [String]
+        let orbColor: Int
+        switch mode {
+        case .day:
+            orb = sin(time * 1.5) > 0 ? ["\\ | /", "-(O)-", "/ | \\"] : ["- | -", "-(O)-", "- | -"]
+            orbColor = 14
+        case .dusk:
+            orb = ["\\|/", "-O-", "/|\\"]
+            orbColor = 1
+        default:
+            orb = [" .-. ", "( o )", " '-' "]
+            orbColor = 14
+        }
+        for (j, line) in orb.enumerated() {
+            var column = ox
+            for c in line {
+                if c != " " { skyPut(column, 2 + j, c, orbColor) }
+                column += 1
+            }
+        }
+        if mode != .day {
+            for (i, s) in stars.enumerated() where mode == .night || i % 2 == 0 {
+                let g = sin(time * s.speed + s.phase)
+                if g > -0.5 {
+                    skyPut(Int(s.x), Int(s.y), g > 0.85 ? "*" : (g > 0.3 ? "+" : "."), g > 0.3 ? 12 : 13)
+                }
+            }
+        }
+        for i in clouds.indices {
+            clouds[i].x += clouds[i].speed * dt
+            let width = Double(clouds[i].art[0].count)
+            if clouds[i].x > Double(cols) { clouds[i].x = -width }
+            let x0 = Int(clouds[i].x.rounded(.down))
+            for (j, line) in clouds[i].art.enumerated() {
+                var column = x0
+                for c in line {
+                    if c != " " { skyPut(column, clouds[i].y + j, c, 13) }
+                    column += 1
+                }
             }
         }
     }
 
     private func drawPetals(_ dt: Double) {
+        let wind = 0.6 + 0.5 * sin(time * 0.17)
         for i in petals.indices {
-            petals[i].x += (0.8 + 0.5 * sin(time * 0.4 + petals[i].phase)) * dt
             petals[i].y += petals[i].speed * dt
-            if petals[i].x >= Double(cols) { petals[i].x -= Double(cols) }
-            if petals[i].y >= Double(rows) { petals[i].y -= Double(rows) }
-            let petal = petals[i]
-            let glyph: Character = sin(time * 1.5 + petal.phase) > 0 ? "'" : ","
-            put(Int(petal.x), Int(petal.y), glyph, firstInk + 4 + petal.shade)
+            petals[i].x += wind * petals[i].speed * 0.5 * dt
+            if petals[i].y >= Double(rows - 1) || petals[i].x > Double(cols + 2) {
+                if let c = crowns.randomElement() {
+                    petals[i].x = c.x + Double.random(in: -c.rx...c.rx)
+                    petals[i].y = c.y + Double.random(in: 0...c.ry)
+                } else {
+                    petals[i].x = Double.random(in: 0..<Double(cols))
+                    petals[i].y = 1
+                }
+            }
+            let x = Int((petals[i].x + sin(time * 1.3 + petals[i].phase) * 1.4).rounded())
+            let y = Int(petals[i].y)
+            guard x >= 0, x < cols, y >= 1, y < rows, !solid[y * cols + x] else { continue }
+            let shapes: [Character] = [",", "'", "`", "."]
+            put(x, y, shapes[Int(time * 4 + petals[i].phase * 3) & 3], petals[i].color)
         }
     }
 }

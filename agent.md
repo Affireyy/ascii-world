@@ -118,9 +118,9 @@ Drawing order matters: later calls overwrite earlier ones. To erase a cell, writ
 - `StormColor` provides the rain and bolt colors.
 
 ### Japanese Landscape
-- A large central pagoda and two sakura trees form the foreground, with a distant mountain; petals drift, clouds move and stars twinkle.
+- A lantern-lit tiered building and two sakura trees sit among hills, garden details and a stone path; petals, clouds, lights and fireflies animate.
 - `Theme` controls the sky independently of Garden, including the clock-following default.
-- Static landscape characters and building occlusion are prepared once per grid size; smaller grids omit the extra foreground details.
+- `plant()` prepares static landscape characters and building occlusion; animation uses the cached scene and keeps moving details off building cells. Smaller grids omit some foreground details.
 
 ## Menu and saved settings
 
