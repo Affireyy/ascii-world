@@ -4,13 +4,37 @@ Live, colorful ASCII wallpapers for macOS, written in Swift.
 
 ## Wallpapers
 
-| Wallpaper | What you see |
-|---|---|
-| **Garden** | Growing, wilting and regrowing flowers, hills, clouds, wind gusts and a hopping rabbit. Bees, birds and butterflies appear by day and dusk, shooting stars at dusk and night, and fireflies at night. |
-| **Bloom** | A large flower that opens, turns and closes on a black background. |
-| **Black Hole** | A swirling disk, light bending around the dark center, infalling gas and twinkling stars. |
-| **Petal Drift** | Near and far petals tumbling on a wind that swings from side to side. |
-| **Rainstorm** | Rain streams diagonally under a shifting wind, with brighter, more frequent branching lightning that grows across the black sky. |
+These previews show the default options. Garden's default sky follows the time of day.
+
+### Garden
+
+Growing, wilting and regrowing flowers, hills, clouds, wind gusts and a hopping rabbit. Bees, birds and butterflies appear by day and dusk, shooting stars at dusk and night, and fireflies at night.
+
+![Animated Garden wallpaper](previews/garden.gif)
+
+### Bloom
+
+A large flower that opens, turns and closes on a black background.
+
+![Animated Bloom wallpaper](previews/bloom.gif)
+
+### Black Hole
+
+A swirling disk, light bending around the dark center, infalling gas and twinkling stars.
+
+![Animated Black Hole wallpaper](previews/black-hole.gif)
+
+### Petal Drift
+
+Near and far petals tumbling on a wind that swings from side to side.
+
+![Animated Petal Drift wallpaper](previews/petal-drift.gif)
+
+### Rainstorm
+
+Rain streams diagonally under a shifting wind, with brighter, more frequent branching lightning that grows across the black sky.
+
+![Animated Rainstorm wallpaper](previews/rainstorm.gif)
 
 ## Requirements
 
