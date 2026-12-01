@@ -1117,7 +1117,7 @@ final class PetalDrift: Canvas {
     }
 }
 
-// MARK: - Rainstorm: dense rain and branching lightning on black
+// MARK: - Rainstorm: diagonal rain and branching lightning on black
 
 final class Rainstorm: Canvas {
     private struct Drop {
@@ -1166,7 +1166,7 @@ final class Rainstorm: Canvas {
         strikeAge = nil
         bolt.removeAll(keepingCapacity: true)
         boltMaxStage = 0
-        drops = (0..<max(45, cols * rows / 28)).map { _ in
+        drops = (0..<max(45, cols * rows / 24)).map { _ in
             Drop(x: .random(in: 0..<Double(cols)),
                  y: .random(in: -6..<Double(rows)),
                  speed: .random(in: 9...22),
@@ -1190,26 +1190,31 @@ final class Rainstorm: Canvas {
 
         for i in drops.indices {
             drops[i].x += drops[i].direction * drops[i].speed * dt
-            if drops[i].direction > 0 && drops[i].x > Double(cols + drops[i].length) {
-                drops[i].x = -Double(drops[i].length)
-                drops[i].y = .random(in: 0..<Double(rows))
-            } else if drops[i].direction < 0 && drops[i].x < -Double(drops[i].length) {
-                drops[i].x = Double(cols + drops[i].length)
-                drops[i].y = .random(in: 0..<Double(rows))
+            drops[i].y += drops[i].speed * 0.55 * dt
+            let margin = Double(drops[i].length * 2)
+            if drops[i].direction > 0 && drops[i].x > Double(cols) + margin {
+                drops[i].x = -margin
+            } else if drops[i].direction < 0 && drops[i].x < -margin {
+                drops[i].x = Double(cols) + margin
+            }
+            if drops[i].y > Double(rows + drops[i].length) {
+                drops[i].y = -Double(drops[i].length)
+                drops[i].x = .random(in: 0..<Double(cols))
             }
 
             let drop = drops[i]
             for tail in 0..<drop.length {
-                let x = Int(drop.x - drop.direction * Double(tail))
-                let y = Int(drop.y + Double(tail) * drop.slant)
-                let character: Character = tail == 0 ? "'" : (tail == drop.length - 1 ? "." : "-")
+                let x = Int(drop.x - drop.direction * Double(tail) * (1.3 + drop.slant))
+                let y = Int(drop.y - Double(tail))
+                let character: Character = tail == 0 ? "'" :
+                    (tail == drop.length - 1 ? "." : (drop.direction > 0 ? "\\" : "/"))
                 let color = firstInk + min(drop.shade + (tail == 0 ? 1 : 0), 2)
                 put(x, y, character, color)
             }
         }
 
         if let age = strikeAge {
-            strikeAge = age + dt < 2.2 ? age + dt : nil
+            strikeAge = age + dt < 3.2 ? age + dt : nil
         }
         strikeIn -= dt
         if strikeIn <= 0 {
@@ -1218,7 +1223,7 @@ final class Rainstorm: Canvas {
             strikeIn = Double.random(in: 5...10)
         }
         if let age = strikeAge {
-            let growTime = 1.2
+            let growTime = 1.5
             let growth = min(1, age / growTime)
             let easedGrowth = growth * growth
             let visibleStage = Int(Double(boltMaxStage) * easedGrowth)
@@ -1232,7 +1237,7 @@ final class Rainstorm: Canvas {
         bolt.removeAll(keepingCapacity: true)
         var x = Int.random(in: (cols / 3)..<(max(cols / 3 + 1, cols * 2 / 3)))
         let startY = Int.random(in: 1...max(1, rows / 6))
-        let maxLength = min(32, rows - startY - 1)
+        let maxLength = min(44, rows - startY - 1)
         let length = Int.random(in: max(8, maxLength * 2 / 3)...maxLength)
 
         for offset in 0..<length {
@@ -1246,7 +1251,7 @@ final class Rainstorm: Canvas {
             let root = bolt[index]
             let direction = root.x < cols / 2 ? 1 : -1
             let available = direction > 0 ? cols - root.x - 1 : root.x
-            let branchLength = min(Int.random(in: 5...10), available)
+            let branchLength = min(Int.random(in: 8...14), available)
             guard branchLength > 0 else { continue }
             for offset in 1...branchLength {
                 let forkX = root.x + direction * offset
