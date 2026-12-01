@@ -1126,7 +1126,7 @@ final class Rainstorm: Canvas {
         let shade: Int
     }
 
-    private struct Swirl {
+    private struct Gust {
         var x, y, phase, speed: Double
     }
 
@@ -1138,7 +1138,7 @@ final class Rainstorm: Canvas {
     private let firstInk = palette.count
     private let swirlInk = palette.count + 4
     private var drops: [Drop] = []
-    private var swirls: [Swirl] = []
+    private var gusts: [Gust] = []
     private var time = 0.0
     private var strikeIn = Double.random(in: 2.5...6)
     private var strikeAge: Double?
@@ -1173,18 +1173,18 @@ final class Rainstorm: Canvas {
                  length: .random(in: 2...6),
                  shade: .random(in: 0..<3))
         }
-        swirls = (0..<max(2, cols / 42)).map { _ in
-            Swirl(x: .random(in: 0..<Double(cols)),
-                  y: .random(in: 2..<Double(rows - 2)),
-                  phase: .random(in: 0..<Double.pi * 2),
-                  speed: .random(in: 2...4))
+        gusts = (0..<max(2, cols / 42)).map { _ in
+            Gust(x: .random(in: 0..<Double(cols)),
+                 y: .random(in: 2..<Double(rows - 2)),
+                 phase: .random(in: 0..<12),
+                 speed: .random(in: 2...4))
         }
     }
 
     override func step(_ dt: Double) {
         time += dt
         clear()
-        drawSwirls(dt)
+        drawGusts(dt)
 
         // Shared positive drift keeps drops moving downwind together.
         let windSpeed = 8.5 + 2 * sin(time * 0.12)
@@ -1262,23 +1262,38 @@ final class Rainstorm: Canvas {
         boltMaxStage = bolt.map(\.stage).max() ?? 0
     }
 
-    private func drawSwirls(_ dt: Double) {
-        for i in swirls.indices {
-            swirls[i].x += swirls[i].speed * dt
-            swirls[i].y += sin(time * 0.7 + swirls[i].phase) * 0.2 * dt
-            if swirls[i].x > Double(cols + 4) {
-                swirls[i].x = -4
-                swirls[i].y = .random(in: 2..<Double(rows - 2))
+    private func drawGusts(_ dt: Double) {
+        for i in gusts.indices {
+            gusts[i].x += gusts[i].speed * dt
+            if gusts[i].x > Double(cols + 8) {
+                gusts[i].x = -8
+                gusts[i].y = .random(in: 2..<Double(rows - 2))
             }
 
-            let swirl = swirls[i]
-            for point in 0..<14 {
-                let progress = Double(point) / 13
-                let radius = 0.4 + progress * 2.4
-                let angle = swirl.phase + time * 2.6 + progress * Double.pi * 3
-                let x = Int(swirl.x + cos(angle) * radius)
-                let y = Int(swirl.y + sin(angle) * radius * 0.55)
-                let character: Character = abs(cos(angle)) > 0.7 ? "~" : (sin(angle) > 0 ? "," : "'")
+            let gust = gusts[i]
+            let centerX = Int(gust.x) - 4
+            let centerY = Int(gust.y)
+            for tail in 0..<8 {
+                put(Int(gust.x) - tail, centerY, tail == 0 ? "~" : "-", swirlInk)
+            }
+
+            let cycle = (time + gust.phase).truncatingRemainder(dividingBy: 12)
+            guard cycle >= 8 else { continue }
+            let progress = (cycle - 8) / 2
+            let radiusX = 0.5 + 1.5 * sin(progress * Double.pi)
+            let radiusY = radiusX * 0.55
+            for point in 0..<12 {
+                let angle = Double(point) * Double.pi / 6 + progress * Double.pi * 2
+                let x = Int(Double(centerX) + cos(angle) * radiusX)
+                let y = Int(Double(centerY) + sin(angle) * radiusY)
+                let character: Character
+                if abs(sin(angle)) < 0.25 {
+                    character = "|"
+                } else if abs(cos(angle)) < 0.25 {
+                    character = "-"
+                } else {
+                    character = sin(angle) * cos(angle) > 0 ? "/" : "\\"
+                }
                 put(x, y, character, swirlInk)
             }
         }
