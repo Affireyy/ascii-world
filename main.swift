@@ -1123,16 +1123,28 @@ final class Rainstorm: Canvas {
     private struct Drop {
         var x, y, speed: Double
         let length: Int
+        let direction: Double
         let slant: Double
         let shade: Int
     }
 
+    private struct Swirl {
+        var x, y, phase, speed: Double
+    }
+
+    private struct BoltCell {
+        let x, y, stage: Int
+        let char: Character
+    }
+
     private let firstInk = palette.count
     private var drops: [Drop] = []
+    private var swirls: [Swirl] = []
     private var time = 0.0
     private var strikeIn = Double.random(in: 2.5...6)
-    private var flash = 0.0
-    private var bolt: [(x: Int, y: Int, char: Character)] = []
+    private var strikeAge: Double?
+    private var bolt: [BoltCell] = []
+    private var boltMaxStage = 0
 
     override init(cols: Int, rows: Int) {
         super.init(cols: cols, rows: rows)
@@ -1151,72 +1163,120 @@ final class Rainstorm: Canvas {
     override func plant() {
         time = 0
         strikeIn = Double.random(in: 2.5...6)
-        flash = 0
+        strikeAge = nil
         bolt.removeAll(keepingCapacity: true)
-        drops = (0..<max(80, cols * rows / 9)).map { _ in
+        boltMaxStage = 0
+        drops = (0..<max(45, cols * rows / 28)).map { _ in
             Drop(x: .random(in: 0..<Double(cols)),
                  y: .random(in: -6..<Double(rows)),
-                 speed: .random(in: 12...26),
-                 length: .random(in: 2...5),
-                 slant: .random(in: -0.35...0.35),
+                 speed: .random(in: 9...22),
+                 length: .random(in: 2...6),
+                 direction: Bool.random() ? 1 : -1,
+                 slant: .random(in: -0.25...0.25),
                  shade: .random(in: 0..<3))
+        }
+        swirls = (0..<max(2, cols / 42)).map { _ in
+            Swirl(x: .random(in: 0..<Double(cols)),
+                  y: .random(in: 2..<Double(rows - 2)),
+                  phase: .random(in: 0..<Double.pi * 2),
+                  speed: .random(in: 1.5...3.5))
         }
     }
 
     override func step(_ dt: Double) {
         time += dt
         clear()
+        drawSwirls(dt)
 
         for i in drops.indices {
-            drops[i].y += drops[i].speed * dt
-            drops[i].x += (sin(time * 0.35) + drops[i].slant) * dt
-            if drops[i].y > Double(rows + drops[i].length) {
-                drops[i].y = -Double.random(in: 1...Double(rows))
-                drops[i].x = .random(in: 0..<Double(cols))
+            drops[i].x += drops[i].direction * drops[i].speed * dt
+            if drops[i].direction > 0 && drops[i].x > Double(cols + drops[i].length) {
+                drops[i].x = -Double(drops[i].length)
+                drops[i].y = .random(in: 0..<Double(rows))
+            } else if drops[i].direction < 0 && drops[i].x < -Double(drops[i].length) {
+                drops[i].x = Double(cols + drops[i].length)
+                drops[i].y = .random(in: 0..<Double(rows))
             }
 
             let drop = drops[i]
             for tail in 0..<drop.length {
-                let x = Int(drop.x - Double(tail) * drop.slant)
-                let y = Int(drop.y) - tail
-                let character: Character = tail == 0 ? "'" : "|"
+                let x = Int(drop.x - drop.direction * Double(tail))
+                let y = Int(drop.y + Double(tail) * drop.slant)
+                let character: Character = tail == 0 ? "'" : (tail == drop.length - 1 ? "." : "-")
                 let color = firstInk + min(drop.shade + (tail == 0 ? 1 : 0), 2)
                 put(x, y, character, color)
             }
         }
 
-        flash = max(0, flash - dt)
+        if let age = strikeAge {
+            strikeAge = age + dt < 2.2 ? age + dt : nil
+        }
         strikeIn -= dt
         if strikeIn <= 0 {
             makeBolt()
-            flash = Double.random(in: 0.25...0.5)
+            strikeAge = 0
             strikeIn = Double.random(in: 5...10)
         }
-        if flash > 0 {
-            for cell in bolt { put(cell.x, cell.y, cell.char, firstInk + 3) }
+        if let age = strikeAge {
+            let growTime = 1.2
+            let growth = min(1, age / growTime)
+            let easedGrowth = growth * growth
+            let visibleStage = Int(Double(boltMaxStage) * easedGrowth)
+            for cell in bolt where cell.stage <= visibleStage {
+                put(cell.x, cell.y, cell.char, firstInk + 3)
+            }
         }
     }
 
     private func makeBolt() {
         bolt.removeAll(keepingCapacity: true)
-        var x = Int.random(in: (cols / 4)..<(max(cols / 4 + 1, cols * 3 / 4)))
-        let startY = Int.random(in: 1...max(1, rows / 4))
-        let length = Int.random(in: 6...min(16, rows - startY - 1))
+        var x = Int.random(in: (cols / 3)..<(max(cols / 3 + 1, cols * 2 / 3)))
+        let startY = Int.random(in: 1...max(1, rows / 6))
+        let maxLength = min(32, rows - startY - 1)
+        let length = Int.random(in: max(8, maxLength * 2 / 3)...maxLength)
 
         for offset in 0..<length {
             let previousX = x
-            x = min(cols - 1, max(0, x + Int.random(in: -1...1)))
+            x = min(cols - 1, max(0, x + Int.random(in: -2...2)))
             let character: Character = x > previousX ? "\\" : (x < previousX ? "/" : "|")
-            bolt.append((x, startY + offset, character))
+            bolt.append(BoltCell(x: x, y: startY + offset, stage: offset, char: character))
         }
 
-        if let fork = bolt.dropFirst(max(1, length / 2)).first {
-            let direction = Bool.random() ? 1 : -1
-            for offset in 1...Int.random(in: 2...4) {
-                let forkX = fork.x + direction * offset
-                let forkY = fork.y + offset
-                guard forkX >= 0, forkX < cols, forkY < rows else { break }
-                bolt.append((forkX, forkY, direction > 0 ? "\\" : "/"))
+        for index in [length / 3, length * 2 / 3] {
+            let root = bolt[index]
+            let direction = root.x < cols / 2 ? 1 : -1
+            let available = direction > 0 ? cols - root.x - 1 : root.x
+            let branchLength = min(Int.random(in: 5...10), available)
+            guard branchLength > 0 else { continue }
+            for offset in 1...branchLength {
+                let forkX = root.x + direction * offset
+                let forkY = root.y + offset / 2
+                let character: Character = offset.isMultiple(of: 2) ? "|" : (direction > 0 ? "\\" : "/")
+                bolt.append(BoltCell(x: forkX, y: forkY,
+                                     stage: index + offset, char: character))
+            }
+        }
+        boltMaxStage = bolt.map(\.stage).max() ?? 0
+    }
+
+    private func drawSwirls(_ dt: Double) {
+        for i in swirls.indices {
+            swirls[i].x += swirls[i].speed * dt
+            swirls[i].y += sin(time * 0.7 + swirls[i].phase) * 0.2 * dt
+            if swirls[i].x > Double(cols + 4) {
+                swirls[i].x = -4
+                swirls[i].y = .random(in: 2..<Double(rows - 2))
+            }
+
+            let swirl = swirls[i]
+            for point in 0..<14 {
+                let progress = Double(point) / 13
+                let radius = 0.4 + progress * 2.4
+                let angle = swirl.phase + time * 2.2 + progress * Double.pi * 3
+                let x = Int(swirl.x + cos(angle) * radius)
+                let y = Int(swirl.y + sin(angle) * radius * 0.55)
+                let character: Character = abs(cos(angle)) > 0.7 ? "~" : (sin(angle) > 0 ? "," : "'")
+                put(x, y, character, firstInk + 1)
             }
         }
     }
