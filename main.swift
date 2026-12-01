@@ -1123,8 +1123,6 @@ final class Rainstorm: Canvas {
     private struct Drop {
         var x, y, speed: Double
         let length: Int
-        let direction: Double
-        let slant: Double
         let shade: Int
     }
 
@@ -1169,10 +1167,8 @@ final class Rainstorm: Canvas {
         drops = (0..<max(45, cols * rows / 24)).map { _ in
             Drop(x: .random(in: 0..<Double(cols)),
                  y: .random(in: -6..<Double(rows)),
-                 speed: .random(in: 9...22),
+                 speed: .random(in: 12...20),
                  length: .random(in: 2...6),
-                 direction: Bool.random() ? 1 : -1,
-                 slant: .random(in: -0.25...0.25),
                  shade: .random(in: 0..<3))
         }
         swirls = (0..<max(2, cols / 42)).map { _ in
@@ -1188,14 +1184,14 @@ final class Rainstorm: Canvas {
         clear()
         drawSwirls(dt)
 
+        // Shared positive drift keeps drops moving downwind together.
+        let windSpeed = 8.5 + 2 * sin(time * 0.12)
         for i in drops.indices {
-            drops[i].x += drops[i].direction * drops[i].speed * dt
-            drops[i].y += drops[i].speed * 0.55 * dt
+            drops[i].x += windSpeed * dt
+            drops[i].y += drops[i].speed * dt
             let margin = Double(drops[i].length * 2)
-            if drops[i].direction > 0 && drops[i].x > Double(cols) + margin {
+            if drops[i].x > Double(cols) + margin {
                 drops[i].x = -margin
-            } else if drops[i].direction < 0 && drops[i].x < -margin {
-                drops[i].x = Double(cols) + margin
             }
             if drops[i].y > Double(rows + drops[i].length) {
                 drops[i].y = -Double(drops[i].length)
@@ -1204,10 +1200,10 @@ final class Rainstorm: Canvas {
 
             let drop = drops[i]
             for tail in 0..<drop.length {
-                let x = Int(drop.x - drop.direction * Double(tail) * (1.3 + drop.slant))
+                let x = Int(drop.x - windSpeed / drop.speed * Double(tail))
                 let y = Int(drop.y - Double(tail))
                 let character: Character = tail == 0 ? "'" :
-                    (tail == drop.length - 1 ? "." : (drop.direction > 0 ? "\\" : "/"))
+                    (tail == drop.length - 1 ? "." : "\\")
                 let color = firstInk + min(drop.shade + (tail == 0 ? 1 : 0), 2)
                 put(x, y, character, color)
             }
