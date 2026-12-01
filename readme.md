@@ -33,20 +33,42 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 | Menu item | What it does |
 |---|---|
 | Garden / Bloom / Black Hole / Petal Drift | Switches wallpaper |
-| Bloom Colors | Picks a color set, or cycles through all of them (Bloom only) |
+| Garden Sky | Auto (follows clock), Day, Dusk or Night |
+| Bloom Colors | A color set, or Cycle Through All |
+| Black Hole Colors | Classic, Gold, Ice, Violet, Emerald or Monochrome |
+| Petal Colors | Mixed, Cherry Blossom, Autumn, Ocean Breeze, Lilac, Golden or Snow White |
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Replants the garden, restarts Bloom with the next color in the cycle, reshuffles the Black Hole's stars and gas, or scatters new petals |
-| Auto / Day / Dusk / Night | Sets the sky (Garden only) |
+| Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |
+| Update Automatically | Installs new releases and restarts the app. On by default. |
+| Check for Updates... | Checks now and asks before installing |
+| Version | Shows the installed version |
 | Start at Login | Opens the app when you log in. Install it in Applications first. |
 | Quit Ascii World | Closes the app and reveals your normal wallpaper |
 
-Your wallpaper, Bloom color and sky choices are saved.
+Only the active wallpaper's options menu is enabled. Your wallpaper, each wallpaper's option and the Low Power Mode toggle are saved.
+
+## Updates
+
+Ascii World gets updates from this repo's [latest GitHub release](https://github.com/affireyy/ascii-world/releases). With **Update Automatically** on, it checks about 15 seconds after launch and then every 6 hours. It installs a newer version and restarts without asking. Background errors are silent. Use **Check for Updates...** to see them.
+
+Pushing a commit does not update installed apps. Only a published release does.
+
+Automatic updating needs the app to be somewhere your account can write to, such as Applications, and not running from the disk image. The repo must stay public. Versions older than 1.2.0 have no updater, so install 1.2.0 by hand.
+
+The download is checked against the SHA-256 that GitHub reports. The app is not signed with a Developer ID, so this does not protect you if someone gains control of the GitHub account or repo.
+
+### Publishing a release
+
+1. Raise the number in `VERSION`.
+2. Commit and push.
+3. Run `bash release.sh` (needs GitHub CLI, signed in).
 
 ## How it works
 
 The app draws a borderless window on each display, behind the desktop icons. Clicks pass through it. It does not change your macOS wallpaper setting or the lock screen.
 
-The animation runs at 12 fps and skips redrawing windows that macOS reports as hidden.
+The animation runs at 12 fps and skips redrawing windows that macOS reports as hidden. The timer stops while paused. The background is a separate layer that changes only with the sky, and Bloom and Black Hole precompute their fixed geometry.
 
 ## Troubleshooting
 

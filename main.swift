@@ -1,6 +1,7 @@
 // Ascii World: live ASCII wallpapers for macOS.
 import AppKit
 import CoreText
+import QuartzCore
 import ServiceManagement
 
 // MARK: - Colors
@@ -27,8 +28,9 @@ enum Theme: String, CaseIterable {
         }
     }
 
+    // Call on a resolved theme.
     var sky: (top: CGColor, bottom: CGColor) {
-        switch resolved {
+        switch self {
         case .day:  return (rgb(0x173A63), rgb(0x3F7498))
         case .dusk: return (rgb(0x1D1238), rgb(0x7A3456))
         default:    return (rgb(0x05060F), rgb(0x141B35))
@@ -62,6 +64,84 @@ enum Wallpaper: String, CaseIterable {
         case .bloom:  return Bloom(cols: cols, rows: rows, aspect: aspect)
         case .blackHole: return BlackHole(cols: cols, rows: rows, aspect: aspect)
         case .petalDrift: return PetalDrift(cols: cols, rows: rows)
+        }
+    }
+
+    // Each wallpaper has one submenu of options.
+    var optionsTitle: String {
+        switch self {
+        case .garden: return "Garden Sky"
+        case .bloom: return "Bloom Colors"
+        case .blackHole: return "Black Hole Colors"
+        case .petalDrift: return "Petal Colors"
+        }
+    }
+
+    // The first entry is the default.
+    var options: [String] {
+        switch self {
+        case .garden: return Theme.allCases.map { $0.rawValue }
+        case .bloom: return BloomColor.allCases.map { $0.rawValue }
+        case .blackHole: return HoleColor.allCases.map { $0.rawValue }
+        case .petalDrift: return PetalColor.allCases.map { $0.rawValue }
+        }
+    }
+
+    var defaultsKey: String {
+        switch self {
+        case .garden: return "theme"
+        case .bloom: return "bloomColor"
+        case .blackHole: return "blackHoleColor"
+        case .petalDrift: return "petalColor"
+        }
+    }
+
+    var savedOption: String {
+        let saved = UserDefaults.standard.string(forKey: defaultsKey) ?? ""
+        return options.contains(saved) ? saved : options[0]
+    }
+}
+
+enum HoleColor: String, CaseIterable {
+    case classic = "Classic"
+    case gold = "Gold"
+    case ice = "Ice"
+    case violet = "Violet"
+    case emerald = "Emerald"
+    case mono = "Monochrome"
+
+    // Seven colors from the coolest part of the disk to the hottest.
+    var heat: [Int] {
+        switch self {
+        case .classic: return [0x7209B7, 0xB5179E, 0xFF2E63, 0xFF7B00, 0xFFC300, 0xFFE066, 0xF8F7FF]
+        case .gold:    return [0x7A3E00, 0xA85500, 0xD97700, 0xFF9500, 0xFFB627, 0xFFD870, 0xFFF4D6]
+        case .ice:     return [0x1E3A8A, 0x2563EB, 0x4361EE, 0x3FA9F5, 0x4CC9F0, 0xBDE0FE, 0xF8FCFF]
+        case .violet:  return [0x4C1D95, 0x6D28D9, 0x8B5CF6, 0xC77DFF, 0xFF8FD8, 0xFFC2D9, 0xFFF5FC]
+        case .emerald: return [0x14532D, 0x15803D, 0x22A35A, 0x2EC4B6, 0x6BCB5A, 0xD9FF66, 0xF7FFE8]
+        case .mono:    return [0x4A4A4A, 0x666666, 0x858585, 0xA3A3A3, 0xC4C4C4, 0xE2E2E2, 0xFFFFFF]
+        }
+    }
+}
+
+enum PetalColor: String, CaseIterable {
+    case mixed = "Mixed"
+    case sakura = "Cherry Blossom"
+    case autumn = "Autumn"
+    case ocean = "Ocean Breeze"
+    case lavender = "Lilac"
+    case gold = "Golden"
+    case snow = "Snow White"
+
+    // Indices into the palette.
+    var colors: [Int] {
+        switch self {
+        case .mixed:    return [0, 7, 26, 6, 3, 28, 5]
+        case .sakura:   return [26, 7, 0, 26, 6]
+        case .autumn:   return [24, 1, 25, 5, 18]
+        case .ocean:    return [4, 22, 27, 21, 23]
+        case .lavender: return [3, 28, 19, 6]
+        case .gold:     return [25, 2, 24, 1, 14]
+        case .snow:     return [6, 27, 12]
         }
     }
 }
@@ -161,13 +241,23 @@ class Canvas {
         colors[y * cols + x] = UInt8(color)
     }
 
+    // All art is ASCII, so bytes can be copied straight into the grid.
     func text(_ x: Int, _ y: Int, _ s: String, _ color: Int) {
-        for (i, c) in s.enumerated() { put(x + i, y, c, color) }
+        guard y >= 0, y < rows else { return }
+        var column = x
+        for byte in s.utf8 {
+            if byte != 32 && column >= 0 && column < cols {
+                chars[y * cols + column] = byte
+                colors[y * cols + column] = UInt8(color)
+            }
+            column += 1
+        }
     }
 
-    // Overridden by each wallpaper.
+    // Overridden by each wallpaper. `option` is a title from its submenu.
+    func apply(option: String, animated: Bool) {}
     func plant() {}
-    func step(_ dt: Double, theme: Theme) {}
+    func step(_ dt: Double) {}
 }
 
 // MARK: - Garden
@@ -187,6 +277,12 @@ final class Garden: Canvas {
     private var rabbitX = -8.0
     private var rabbitWait = 3.0
     private var meteor: Spark?
+    private var theme = Theme.auto
+    private(set) var mode = Theme.night    // the sky being shown now
+
+    override func apply(option: String, animated: Bool) {
+        theme = Theme(rawValue: option) ?? .auto
+    }
 
     override init(cols: Int, rows: Int) {
         super.init(cols: cols, rows: rows)
@@ -237,10 +333,10 @@ final class Garden: Canvas {
         return breeze + 1.4 * exp(-distance * distance)
     }
 
-    override func step(_ dt: Double, theme: Theme) {
+    override func step(_ dt: Double) {
         time += dt
         clear()
-        let mode = theme.resolved
+        mode = theme.resolved
         drawSky(dt, mode)
         drawMeteor(dt, mode)
         drawBirds(dt, mode)
@@ -502,7 +598,13 @@ final class Bloom: Canvas {
         Layer(petals: 5,  size: 0.39, delay: 3.6, spin: -0.07)
     ]
 
-    var colorChoice = BloomColor.cycle
+    private var colorChoice = BloomColor.cycle
+    private var snapNext = false
+
+    override func apply(option: String, animated: Bool) {
+        colorChoice = BloomColor(rawValue: option) ?? .cycle
+        if !animated { snapNext = true }
+    }
     private var cycleIndex = 0
     private func color(at index: Int) -> BloomColor {
         if colorChoice != .cycle { return colorChoice }
@@ -529,7 +631,8 @@ final class Bloom: Canvas {
         let indices = s.rings.flatMap { [$0.0, $0.1] } + [s.center.0, s.center.1]
         let target = indices.map { palette[$0].components ?? [1, 1, 1, 1] }
 
-        if clock == 0 {          // first frame: no fade
+        if clock == 0 || snapNext {   // first frame, or paused: no fade
+            snapNext = false
             shown = target
             fadeTo = target
             fadeProgress = 1
@@ -561,9 +664,22 @@ final class Bloom: Canvas {
     private let cycle = 48.0     // seconds: open, stay open, close
     private let closing = 7.0
 
+    // Each cell's distance and angle from the middle never change.
+    private var distances: [Double] = []
+    private var angles: [Double] = []
+
     init(cols: Int, rows: Int, aspect: Double) {
         self.aspect = aspect
         super.init(cols: cols, rows: rows)
+        let cx = Double(self.cols - 1) / 2, cy = Double(self.rows - 1) / 2
+        for row in 0..<self.rows {
+            for col in 0..<self.cols {
+                let dx = Double(col) - cx
+                let dy = (Double(row) - cy) * aspect
+                distances.append((dx * dx + dy * dy).squareRoot())
+                angles.append(atan2(dy, dx))
+            }
+        }
         inks += Array(repeating: rgb(0x000000), count: 10)
         dust = (0..<(self.cols * self.rows / 220)).map { _ in
             Drifter(x: .random(in: 0..<Double(self.cols)),
@@ -583,7 +699,16 @@ final class Bloom: Canvas {
         return t * t * (3 - 2 * t)
     }
 
-    override func step(_ dt: Double, theme: Theme) {
+    // The rows and columns that a circle of this radius can touch.
+    private func box(_ radius: Double) -> (cols: ClosedRange<Int>, rows: ClosedRange<Int>) {
+        let cx = Double(cols - 1) / 2, cy = Double(rows - 1) / 2
+        let left = max(0, Int(cx - radius)), right = min(cols - 1, Int(cx + radius) + 1)
+        let top = max(0, Int(cy - radius / aspect))
+        let bottom = min(rows - 1, Int(cy + radius / aspect) + 1)
+        return (left...right, top...bottom)
+    }
+
+    override func step(_ dt: Double) {
         time += dt
         if time >= cycle { plant() }
         updateColors(dt)
@@ -621,14 +746,14 @@ final class Bloom: Canvas {
             // Closed petals are narrow and pointed; open ones are full.
             let depth = 0.65 - 0.25 * open
 
-            for row in 0..<rows {
-                for col in 0..<cols {
-                    let dx = Double(col) - cx
-                    let dy = (Double(row) - cy) * aspect
-                    let dist = (dx * dx + dy * dy).squareRoot()
+            let area = box(size)
+            for row in area.rows {
+                for col in area.cols {
+                    let index = row * cols + col
+                    let dist = distances[index]
                     if dist > size { continue }
 
-                    let angle = atan2(dy, dx) - turn
+                    let angle = angles[index] - turn
                     let wave = abs(cos(angle * Double(layer.petals) / 2))
                     let edge = size * (1 - depth + depth * pow(wave, 0.6))
                     if dist > edge { continue }
@@ -651,11 +776,10 @@ final class Bloom: Canvas {
         // The golden centre: seeds laid out on a sunflower spiral.
         let heart = radius * 0.14 * ease((time - 4) / 6) * shut
         if heart < 1 { return }
-        for row in 0..<rows {
-            for col in 0..<cols {
-                let dx = Double(col) - cx
-                let dy = (Double(row) - cy) * aspect
-                if (dx * dx + dy * dy).squareRoot() <= heart { chars[row * cols + col] = 32 }
+        let middle = box(heart)
+        for row in middle.rows {
+            for col in middle.cols where distances[row * cols + col] <= heart {
+                chars[row * cols + col] = 32
             }
         }
         let seeds = Int(heart * heart / 2)
@@ -679,13 +803,30 @@ final class BlackHole: Canvas {
 
     // Brightness ramp for characters, and colors from coolest to hottest.
     private let ramp: [Character] = Array(".:-=+*#%@")
-    private let heat = [20, 19, 18, 24, 25, 2, 6]
+    private let firstInk = palette.count   // seven heat colors live here in `inks`
+
+    // A lit (or blanked) cell. Only the swirl changes from frame to frame.
+    private struct Cell {
+        var col = 0, row = 0
+        var inside = false, ring = false, halo = false, disk = false, front = false
+        var haloGain = 0.0, haloWarmth = 0.0, haloA = 0.0, haloB = 0.0
+        var diskGain = 0.0, diskWarmth = 0.0, diskA = 0.0, diskB = 0.0
+    }
+    private var cells: [Cell] = []
+
+    override func apply(option: String, animated: Bool) {
+        let choice = HoleColor(rawValue: option) ?? .classic
+        for (i, hex) in choice.heat.enumerated() { inks[firstInk + i] = rgb(hex) }
+    }
     private let tilt = -0.14     // radians
     private let squash = 0.2     // how flat the disk looks from this angle
 
     init(cols: Int, rows: Int, aspect: Double) {
         self.aspect = aspect
         super.init(cols: cols, rows: rows)
+        inks += Array(repeating: rgb(0x000000), count: 7)
+        apply(option: HoleColor.classic.rawValue, animated: false)
+        prepareCells()
         plant()
     }
 
@@ -704,7 +845,7 @@ final class BlackHole: Canvas {
 
     private var radius: Double { min(Double(cols), Double(rows) * aspect) * 0.14 }
 
-    override func step(_ dt: Double, theme: Theme) {
+    override func step(_ dt: Double) {
         time += dt
         clear()
         drawStars()
@@ -730,14 +871,7 @@ final class BlackHole: Canvas {
         }
     }
 
-    // Two sets of spiral streaks turning at different speeds.
-    private func swirl(_ angle: Double, _ r: Double) -> Double {
-        let a = sin(2 * angle + 9 * log(r) + time * 2.2)
-        let b = sin(5 * angle + 17 * log(r) + time * 3.5)
-        return 0.72 + 0.2 * a + 0.13 * b
-    }
-
-    private func drawHole() {
+    private func prepareCells() {
         let cx = Double(cols - 1) / 2, cy = Double(rows - 1) / 2
         let rs = radius
         let cosT = cos(tilt), sinT = sin(tilt)
@@ -752,22 +886,22 @@ final class BlackHole: Canvas {
                 let d = (x * x + y * y).squareRoot()
                 if d > 6 { continue }
 
-                var light = 0.0
-                var warmth = 0.0
+                var cell = Cell()
+                cell.col = col
+                cell.row = row
+                cell.inside = d <= 1
+                cell.ring = abs(d - 1.04) * rs < 0.8
 
                 // Light from the far side of the disk, bent over and under the hole.
                 let reach = 1.12 + (y < 0 ? 0.75 : 0.35) * abs(y) / max(d, 0.01)
                 if d > 1.06 && d < reach {
                     let fade = 1 - (d - 1.06) / (reach - 1.06)
-                    light = (0.25 + 0.75 * fade) * swirl(atan2(y, x), d * 1.7)
-                    warmth = fade
-                }
-                // The thin bright ring hugging the shadow.
-                if abs(d - 1.04) * rs < 0.8 { light = 0.95; warmth = 0.95 }
-                // Nothing escapes from inside.
-                if d <= 1 {
-                    light = 0
-                    chars[row * cols + col] = 32
+                    let angle = atan2(y, x), spread = log(d * 1.7)
+                    cell.halo = true
+                    cell.haloGain = 0.25 + 0.75 * fade
+                    cell.haloWarmth = fade
+                    cell.haloA = 2 * angle + 9 * spread
+                    cell.haloB = 5 * angle + 17 * spread
                 }
 
                 // The flat disk. Its near half passes in front of the shadow.
@@ -776,18 +910,54 @@ final class BlackHole: Canvas {
                 if r > 1.35 && r < 4.4 && (y > 0 || d > 1) {
                     let fade = min(1, (4.4 - r) / 2.6) * min(1, (r - 1.35) / 0.25)
                     let side = 1 - 0.3 * x / r   // the side turning toward us is brighter
-                    let glow = fade * swirl(atan2(v, x), r) * side
-                    if glow > light || (y > 0 && glow > 0.12) {
-                        light = glow
-                        warmth = min(1, (4.4 - r) / 2.9 * side)
-                    }
+                    let angle = atan2(v, x), spread = log(r)
+                    cell.disk = true
+                    cell.front = y > 0
+                    cell.diskGain = fade * side
+                    cell.diskWarmth = min(1, (4.4 - r) / 2.9 * side)
+                    cell.diskA = 2 * angle + 9 * spread
+                    cell.diskB = 5 * angle + 17 * spread
                 }
 
-                if light < 0.08 { continue }
-                let c = ramp[min(ramp.count - 1, Int(light * Double(ramp.count)))]
-                let tone = min(heat.count - 1, max(0, Int(warmth * Double(heat.count))))
-                put(col, row, c, heat[tone])
+                if cell.inside || cell.ring || cell.halo || cell.disk { cells.append(cell) }
             }
+        }
+    }
+
+    private func drawHole() {
+        // Two sets of spiral streaks turning at different speeds.
+        let turnA = time * 2.2, turnB = time * 3.5
+        func swirl(_ a: Double, _ b: Double) -> Double {
+            0.72 + 0.2 * sin(a + turnA) + 0.13 * sin(b + turnB)
+        }
+
+        for cell in cells {
+            var light = 0.0
+            var warmth = 0.0
+
+            if cell.halo {
+                light = cell.haloGain * swirl(cell.haloA, cell.haloB)
+                warmth = cell.haloWarmth
+            }
+            // The thin bright ring hugging the shadow.
+            if cell.ring { light = 0.95; warmth = 0.95 }
+            // Nothing escapes from inside.
+            if cell.inside {
+                light = 0
+                chars[cell.row * cols + cell.col] = 32
+            }
+            if cell.disk {
+                let glow = cell.diskGain * swirl(cell.diskA, cell.diskB)
+                if glow > light || (cell.front && glow > 0.12) {
+                    light = glow
+                    warmth = cell.diskWarmth
+                }
+            }
+
+            if light < 0.08 { continue }
+            let c = ramp[min(ramp.count - 1, Int(light * Double(ramp.count)))]
+            let tone = min(6, max(0, Int(warmth * 7)))
+            put(cell.col, cell.row, c, firstInk + tone)
         }
     }
 
@@ -814,7 +984,7 @@ final class BlackHole: Canvas {
                 let dy = x * (rs + 1) * sinT + y * rs * cosT
                 put(Int((cx + dx).rounded()), Int((cy + dy / aspect).rounded()),
                     k == 0 ? "@" : (k == 1 ? "*" : "."),
-                    m.x < 2.2 ? 6 : (m.x < 3.2 ? 2 : 24))
+                    firstInk + (m.x < 2.2 ? 6 : (m.x < 3.2 ? 5 : 3)))
             }
         }
     }
@@ -826,7 +996,7 @@ final class PetalDrift: Canvas {
     private struct Petal {
         var x, y, phase, flip, flipSpeed, pace: Double
         let depth: Int          // 0 far, 1 middle, 2 near
-        let color: Int
+        let shade: Int          // picks a color from the chosen set
     }
 
     private struct Streak {
@@ -846,6 +1016,11 @@ final class PetalDrift: Canvas {
     private var time = 0.0
     private var petals: [Petal] = []
     private var streaks: [Streak] = []
+    private var tints = PetalColor.mixed.colors
+
+    override func apply(option: String, animated: Bool) {
+        tints = (PetalColor(rawValue: option) ?? .mixed).colors
+    }
 
     override init(cols: Int, rows: Int) {
         super.init(cols: cols, rows: rows)
@@ -861,7 +1036,7 @@ final class PetalDrift: Canvas {
                 Petal(x: .random(in: 0..<Double(cols)), y: .random(in: 0..<Double(rows)),
                       phase: .random(in: 0...6.28), flip: .random(in: 0..<4),
                       flipSpeed: .random(in: 0.7...2.2), pace: .random(in: 0.75...1.25),
-                      depth: depth, color: [0, 7, 26, 6, 3, 28, 5].randomElement()!)
+                      depth: depth, shade: .random(in: 0..<420))
             }
         }
         streaks = (0..<max(5, rows / 6)).map { _ in
@@ -881,7 +1056,7 @@ final class PetalDrift: Canvas {
         return (shifted < 0 ? shifted + span : shifted) - margin
     }
 
-    override func step(_ dt: Double, theme: Theme) {
+    override func step(_ dt: Double) {
         time += dt
         clear()
         let gust = wind
@@ -904,7 +1079,7 @@ final class PetalDrift: Canvas {
             let p = petals[i]
             let frame = ((Int(floor(p.flip)) % 4) + 4) % 4
             for (j, line) in shapes[p.depth][frame].enumerated() {
-                text(Int(floor(p.x)), Int(floor(p.y)) + j, line, p.color)
+                text(Int(floor(p.x)), Int(floor(p.y)) + j, line, tints[p.shade % tints.count])
             }
         }
     }
@@ -925,76 +1100,43 @@ final class PetalDrift: Canvas {
 
 // MARK: - Rendering
 
-final class WallpaperView: NSView {
-    var theme = Theme.auto
-    var wallpaper = Wallpaper.garden { didSet { rebuild() } }
-    private(set) var canvas: Canvas!
-    var bloomColor = BloomColor.cycle {
-        didSet { (canvas as? Bloom)?.colorChoice = bloomColor }
-    }
-    // Height of the menu bar. This strip stays one flat color with no characters,
-    // so the menu bar has no detail behind it to smear.
-    private let topInset: CGFloat
+// Draws only the characters, on a transparent background.
+final class GlyphView: NSView {
+    var canvas: Canvas?
+    var sceneTop: CGFloat = 0
     private let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .bold) as CTFont
     private var glyphs = [CGGlyph](repeating: 0, count: 128)
-    private var cellW: CGFloat = 8
-    private var cellH: CGFloat = 15
+    private(set) var cellW: CGFloat = 8
+    private(set) var cellH: CGFloat = 15
+    // Reused between frames to avoid allocating new arrays each time.
+    private var batchGlyphs: [[CGGlyph]] = []
+    private var batchPoints: [[CGPoint]] = []
 
-    init(frame: NSRect, topInset: CGFloat, wallpaper: Wallpaper, theme: Theme) {
-        self.topInset = topInset
+    override init(frame: NSRect) {
         super.init(frame: frame)
-        self.theme = theme
-        self.wallpaper = wallpaper   // didSet does not run inside init
         let codes: [UniChar] = (0..<128).map { UniChar($0) }
         CTFontGetGlyphsForCharacters(font, codes, &glyphs, 128)
         var m = glyphs[Int(UInt8(ascii: "M"))]
         cellW = CGFloat(CTFontGetAdvancesForGlyphs(font, .horizontal, &m, nil, 1))
         cellH = ceil(CTFontGetAscent(font) + CTFontGetDescent(font))
-        rebuild()
-    }
-
-    private func rebuild() {
-        canvas = wallpaper.makeScene(cols: Int(ceil(bounds.width / cellW)),
-                                     rows: Int((bounds.height - topInset) / cellH),
-                                     aspect: Double(cellH / cellW))
-        (canvas as? Bloom)?.colorChoice = bloomColor
-        canvas.step(0, theme: theme)
-        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var isOpaque: Bool { true }
-
-    func tick(_ dt: Double) {
-        canvas.step(dt, theme: theme)
-        needsDisplay = true
-    }
-
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-
-        let sceneTop = bounds.height - topInset
-        if wallpaper != .garden {
-            ctx.setFillColor(rgb(0x000000))
-            ctx.fill(bounds)
-        } else {
-            let sky = theme.sky
-            // Flat fill first; this is what remains visible under the menu bar.
-            ctx.setFillColor(sky.top)
-            ctx.fill(bounds)
-            if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                                         colors: [sky.bottom, sky.top] as CFArray,
-                                         locations: [0, 1]) {
-                ctx.drawLinearGradient(gradient, start: .zero,
-                                       end: CGPoint(x: 0, y: sceneTop), options: [])
-            }
-        }
+        guard let canvas = canvas,
+              let ctx = NSGraphicsContext.current?.cgContext else { return }
 
         // Batch glyphs by color: far faster than drawing one string per cell.
         let inks = canvas.inks
-        var batchGlyphs = [[CGGlyph]](repeating: [], count: inks.count)
-        var batchPoints = [[CGPoint]](repeating: [], count: inks.count)
+        if batchGlyphs.count != inks.count {
+            batchGlyphs = Array(repeating: [], count: inks.count)
+            batchPoints = Array(repeating: [], count: inks.count)
+        }
+        for c in batchGlyphs.indices {
+            batchGlyphs[c].removeAll(keepingCapacity: true)
+            batchPoints[c].removeAll(keepingCapacity: true)
+        }
         let descent = CTFontGetDescent(font)
 
         for row in 0..<canvas.rows {
@@ -1017,6 +1159,103 @@ final class WallpaperView: NSView {
     }
 }
 
+final class BackdropView: NSView {
+    let gradient = CAGradientLayer()
+    override func makeBackingLayer() -> CALayer { gradient }
+}
+
+// The background is a gradient layer that only changes when the sky does,
+// so it isn't redrawn with every frame of text.
+final class WallpaperView: NSView {
+    private(set) var wallpaper: Wallpaper
+    private var option: String
+    private(set) var canvas: Canvas!
+    // Height of the menu bar. This strip stays one flat color with no characters,
+    // so the menu bar has no detail behind it to smear.
+    private let topInset: CGFloat
+    private let glyphView: GlyphView
+    private let backdrop = BackdropView()
+    private var shownSky: Theme?
+
+    init(frame: NSRect, topInset: CGFloat, wallpaper: Wallpaper, option: String, still: Bool) {
+        self.topInset = topInset
+        self.wallpaper = wallpaper
+        self.option = option
+        glyphView = GlyphView(frame: NSRect(origin: .zero, size: frame.size))
+        super.init(frame: frame)
+
+        wantsLayer = true
+        backdrop.frame = bounds
+        backdrop.wantsLayer = true
+        backdrop.gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        backdrop.gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        let edge = NSNumber(value: Double((bounds.height - topInset) / bounds.height))
+        backdrop.gradient.locations = [0, edge, 1]
+        addSubview(backdrop)
+
+        glyphView.wantsLayer = true
+        glyphView.sceneTop = bounds.height - topInset
+        addSubview(glyphView)
+        rebuild(still: still)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ picked: Wallpaper, option: String, still: Bool) {
+        wallpaper = picked
+        self.option = option
+        rebuild(still: still)
+    }
+
+    func apply(option: String, animated: Bool) {
+        self.option = option
+        canvas.apply(option: option, animated: animated)
+        tick(0)
+    }
+
+    func restart(still: Bool) {
+        canvas.plant()
+        if still { warmUp() }
+        tick(0)
+    }
+
+    private func rebuild(still: Bool) {
+        canvas = wallpaper.makeScene(
+            cols: Int(ceil(bounds.width / glyphView.cellW)),
+            rows: Int((bounds.height - topInset) / glyphView.cellH),
+            aspect: Double(glyphView.cellH / glyphView.cellW))
+        canvas.apply(option: option, animated: false)
+        glyphView.canvas = canvas
+        shownSky = nil
+        if still { warmUp() }
+        tick(0)
+    }
+
+    // Scenes start out nearly empty. If paused, run ahead 14 seconds first
+    // so the still picture shows grown flowers and an open bloom.
+    private func warmUp() {
+        for _ in 0..<28 { canvas.step(0.5) }
+    }
+
+    func tick(_ dt: Double) {
+        canvas.step(dt)
+        updateBackdrop()
+        glyphView.needsDisplay = true
+    }
+
+    private func updateBackdrop() {
+        let sky = (canvas as? Garden)?.mode ?? .auto   // .auto means plain black
+        guard sky != shownSky else { return }
+        shownSky = sky
+        let black = rgb(0x000000)
+        let colors = sky == .auto ? (top: black, bottom: black) : sky.sky
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdrop.gradient.colors = [colors.bottom, colors.top, colors.top]
+        CATransaction.commit()
+    }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -1024,24 +1263,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windows: [NSWindow] = []
     private var statusItem: NSStatusItem!
     private var timer: Timer?
-    private var paused = false
-    private var theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .auto
+    private var userPaused = false
+    private var pauseInLowPower = UserDefaults.standard.bool(forKey: "pauseInLowPower")
+    private var pauseItem: NSMenuItem!
+    private var lowPowerItem: NSMenuItem!
+    private var optionMenus: [Wallpaper: NSMenuItem] = [:]
+    private let updater = Updater()
+    private var autoUpdateItem: NSMenuItem!
     private var wallpaper = Wallpaper(
         rawValue: UserDefaults.standard.string(forKey: "wallpaper") ?? "") ?? .garden
-    private var themeItems: [NSMenuItem] = []
-    private var bloomMenuItem: NSMenuItem!
-    private var bloomColor = BloomColor(
-        rawValue: UserDefaults.standard.string(forKey: "bloomColor") ?? "") ?? .cycle
     private let fps = 12.0
 
+    private var pausedForPower: Bool {
+        pauseInLowPower && ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+    private var isPaused: Bool { userPaused || pausedForPower }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // After an update restarts the app, stay paused if it was paused before.
+        userPaused = UserDefaults.standard.bool(forKey: "resumePaused")
+        UserDefaults.standard.removeObject(forKey: "resumePaused")
+
         buildWindows()
         buildMenu()
 
-        let t = Timer(timeInterval: 1 / fps, repeats: true) { [weak self] _ in self?.tick() }
-        t.tolerance = 0.02
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        updater.willRelaunch = { [weak self] in
+            UserDefaults.standard.set(self?.userPaused ?? false, forKey: "resumePaused")
+        }
+        updater.start()
+
+        updatePlayback()
+
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil, queue: .main) { [weak self] _ in self?.updatePlayback() }
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(buildWindows),
@@ -1063,21 +1318,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let view = WallpaperView(
                 frame: NSRect(origin: .zero, size: screen.frame.size),
                 topInset: max(0, screen.frame.maxY - screen.visibleFrame.maxY),
-                wallpaper: wallpaper, theme: theme)
-            view.bloomColor = bloomColor
-            view.tick(0)
+                wallpaper: wallpaper, option: wallpaper.savedOption, still: isPaused)
             window.contentView = view
             window.orderFront(nil)
             return window
         }
     }
 
+    // The timer only exists while animating, so a paused app isn't woken 12 times a second.
+    private func updatePlayback() {
+        if isPaused {
+            timer?.invalidate()
+            timer = nil
+        } else if timer == nil {
+            let t = Timer(timeInterval: 1 / fps, repeats: true) { [weak self] _ in self?.tick() }
+            t.tolerance = 0.02
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+        updatePauseItems()
+    }
+
+    private func updatePauseItems() {
+        guard pauseItem != nil else { return }
+        if pausedForPower {
+            pauseItem.title = "Paused for Low Power Mode"
+        } else {
+            pauseItem.title = userPaused ? "Resume" : "Pause"
+        }
+        pauseItem.isEnabled = !pausedForPower
+        lowPowerItem.state = pauseInLowPower ? .on : .off
+    }
+
     private func tick() {
-        guard !paused else { return }
         // Skip hidden desktops (covered by windows, display asleep) to save power.
         for window in windows where window.occlusionState.contains(.visible) {
             (window.contentView as? WallpaperView)?.tick(1 / fps)
         }
+    }
+
+    private var views: [WallpaperView] {
+        windows.compactMap { $0.contentView as? WallpaperView }
     }
 
     private func buildMenu() {
@@ -1099,34 +1380,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
-        let colorMenu = NSMenu()
-        colorMenu.autoenablesItems = false
-        for color in BloomColor.allCases {
-            let item = NSMenuItem(title: color.rawValue,
-                                  action: #selector(pickBloomColor(_:)), keyEquivalent: "")
-            item.target = self
-            item.state = color == bloomColor ? .on : .off
-            colorMenu.addItem(item)
+        for w in Wallpaper.allCases {
+            let submenu = NSMenu()
+            submenu.autoenablesItems = false
+            let chosen = w.savedOption
+            for option in w.options {
+                let item = NSMenuItem(title: option, action: #selector(pickOption(_:)),
+                                      keyEquivalent: "")
+                item.target = self
+                item.representedObject = w.rawValue
+                item.state = option == chosen ? .on : .off
+                submenu.addItem(item)
+            }
+            let parent = NSMenuItem(title: w.optionsTitle, action: nil, keyEquivalent: "")
+            parent.submenu = submenu
+            parent.isEnabled = w == wallpaper
+            menu.addItem(parent)
+            optionMenus[w] = parent
         }
-        bloomMenuItem = NSMenuItem(title: "Bloom Colors", action: nil, keyEquivalent: "")
-        bloomMenuItem.submenu = colorMenu
-        bloomMenuItem.isEnabled = wallpaper == .bloom
-        menu.addItem(bloomMenuItem)
         menu.addItem(.separator())
 
-        _ = add("Pause", #selector(togglePause(_:)), "p")
+        pauseItem = add("Pause", #selector(togglePause), "p")
         _ = add("Restart Animation", #selector(regrow), "r")
-        menu.addItem(.separator())
-        themeItems = Theme.allCases.map { t in
-            let item = add(t.rawValue, #selector(pickTheme(_:)))
-            item.state = t == theme ? .on : .off
-            item.isEnabled = wallpaper == .garden   // sky themes only affect the garden
-            return item
-        }
+        lowPowerItem = add("Pause in Low Power Mode", #selector(toggleLowPower))
+        updatePauseItems()
         menu.addItem(.separator())
         loginItem = add("Start at Login", #selector(toggleLogin))
         menu.delegate = self
         updateLoginItem()
+        menu.addItem(.separator())
+        autoUpdateItem = add("Update Automatically", #selector(toggleAutoUpdate))
+        autoUpdateItem.state = updater.isAutomatic ? .on : .off
+        _ = add("Check for Updates...", #selector(checkForUpdates))
+        let versionItem = NSMenuItem(title: "Version \(Updater.currentVersion)",
+                                     action: nil, keyEquivalent: "")
+        versionItem.isEnabled = false
+        menu.addItem(versionItem)
         menu.addItem(.separator())
         _ = add("Quit Ascii World", #selector(quit), "q")
         statusItem.menu = menu
@@ -1187,17 +1476,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.runModal()
     }
 
-    @objc private func togglePause(_ sender: NSMenuItem) {
-        paused.toggle()
-        sender.title = paused ? "Resume" : "Pause"
+    @objc private func togglePause() {
+        userPaused.toggle()
+        updatePlayback()
+    }
+
+    @objc private func toggleLowPower() {
+        pauseInLowPower.toggle()
+        UserDefaults.standard.set(pauseInLowPower, forKey: "pauseInLowPower")
+        updatePlayback()
+    }
+
+    @objc private func toggleAutoUpdate() {
+        updater.isAutomatic.toggle()
+        autoUpdateItem.state = updater.isAutomatic ? .on : .off
+        // Turning it on checks right away.
+        updater.check(userInitiated: false)
+    }
+
+    @objc private func checkForUpdates() {
+        updater.check(userInitiated: true)
     }
 
     @objc private func regrow() {
-        for window in windows {
-            guard let view = window.contentView as? WallpaperView else { continue }
-            view.canvas.plant()
-            view.tick(0)
-        }
+        views.forEach { $0.restart(still: isPaused) }
     }
 
     @objc private func pickWallpaper(_ sender: NSMenuItem) {
@@ -1207,39 +1509,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in sender.menu?.items ?? [] where Wallpaper(rawValue: item.title) != nil {
             item.state = item === sender ? .on : .off
         }
-        themeItems.forEach { $0.isEnabled = picked == .garden }
-        bloomMenuItem.isEnabled = picked == .bloom
-        for window in windows {
-            guard let view = window.contentView as? WallpaperView else { continue }
-            view.wallpaper = picked
-        }
+        for (w, item) in optionMenus { item.isEnabled = w == picked }
+        views.forEach { $0.show(picked, option: picked.savedOption, still: isPaused) }
     }
 
-    @objc private func pickBloomColor(_ sender: NSMenuItem) {
-        guard let picked = BloomColor(rawValue: sender.title) else { return }
-        bloomColor = picked
-        UserDefaults.standard.set(picked.rawValue, forKey: "bloomColor")
+    @objc private func pickOption(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String,
+              let target = Wallpaper(rawValue: name) else { return }
+        UserDefaults.standard.set(sender.title, forKey: target.defaultsKey)
         for item in sender.menu?.items ?? [] {
             item.state = item === sender ? .on : .off
         }
-        for window in windows {
-            guard let view = window.contentView as? WallpaperView else { continue }
-            view.bloomColor = picked
-            view.tick(0)
-        }
-    }
-
-    @objc private func pickTheme(_ sender: NSMenuItem) {
-        guard let picked = Theme(rawValue: sender.title) else { return }
-        theme = picked
-        UserDefaults.standard.set(picked.rawValue, forKey: "theme")
-        for item in sender.menu?.items ?? [] where Theme(rawValue: item.title) != nil {
-            item.state = item === sender ? .on : .off
-        }
-        for window in windows {
-            guard let view = window.contentView as? WallpaperView else { continue }
-            view.theme = picked
-            view.tick(0)
+        for view in views where view.wallpaper == target {
+            view.apply(option: sender.title, animated: !isPaused)
         }
     }
 

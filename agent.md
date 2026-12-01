@@ -1,47 +1,211 @@
 # Agent guide: Ascii World
 
-macOS menu bar app that draws live ASCII wallpapers. Swift with AppKit, Core Text and ServiceManagement. No Xcode project, package manifest or third-party dependencies.
+Ascii World is a macOS menu bar app that draws live ASCII wallpapers on every display, behind the desktop icons. It is written in Swift with AppKit, Core Text, QuartzCore, ServiceManagement and CryptoKit. It has no Xcode project, package manifest or third-party dependencies.
+
+Repository: https://github.com/affireyy/ascii-world (public, default branch `main`)
+
+## Before you change anything
+
+- Read this file, then the code you are changing. If they disagree, the code is right: fix this file too.
+- AppKit is not available on Linux, so the app can only be compiled and run on macOS.
+- There are no automated tests. A syntax check or code review is not a successful build. Say exactly what you did and did not verify.
+- Do not publish a release, push, or change repo settings unless the owner asks. A release reaches installed apps automatically.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `main.swift` | All app code |
-| `build.sh` | Compiles, builds the icon and app bundle, signs it and creates the DMG |
+| `main.swift` | Wallpapers, rendering, menu and app lifecycle. Holds the only top-level code. |
+| `updater.swift` | `Updater`: checks, verifies and installs GitHub releases |
+| `VERSION` | The one place the version number is set, for example `1.2.0` |
+| `build.sh` | Compiles, makes the icon and app bundle, signs it and creates the DMG |
+| `release.sh` | Builds and publishes a GitHub release |
 | `icon.png` | 1024 x 1024 source for the app icon |
 | `readme.md` | User documentation |
+| `agent.md` | This guide |
+| `.gitignore` | Excludes `.DS_Store`, `*.dmg` and `*.app/` |
 
-## Build
+## Build and run
 
-Run `bash build.sh` on macOS with Apple's Command Line Tools. It targets macOS 13 on `arm64` and `x86_64`. AppKit is not available on Linux, so the app cannot be compiled there.
+Needs macOS with Apple's Command Line Tools (`xcode-select --install`).
 
-There are no automated tests. Do not report a change as working unless it has been built and tried on a Mac.
+```bash
+bash build.sh              # build the DMG and open it
+NO_OPEN=1 bash build.sh    # build without opening it
+```
 
-## Layout of `main.swift`
+`build.sh` compiles `main.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
 
-- `Theme`, `Wallpaper`, `BloomColor`: menu options. Their raw values are used as menu titles and saved settings.
-- `palette`: every character color. Cells store an index into it.
-- `Canvas`: base character grid with `put`, `text`, `clear`, `plant` and `step`.
-- `Garden`, `Bloom`, `BlackHole`, `PetalDrift`: one `Canvas` subclass per wallpaper.
-- `WallpaperView`: draws the background, then batches glyphs by color.
-- `AppDelegate`: one window per screen, animation timer, menu, saved settings and login item.
+**Add every new Swift file to the `swiftc` line in `build.sh`.** Only `main.swift` may contain top-level statements.
+
+The `Info.plist` heredoc expands shell variables, so avoid a literal `$` in it.
+
+Bundle facts: ID `local.asciiworld`, executable `AsciiWorld`, `LSUIElement` is true (no Dock icon), minimum macOS 13.0.
+
+## Architecture
+
+```
+AppDelegate
+ |- one borderless NSWindow per screen (desktop window level, ignores the mouse)
+ |    \- WallpaperView
+ |         |- BackdropView   CAGradientLayer, changes only with the sky
+ |         |- GlyphView      transparent, draws the characters
+ |         \- Canvas         the simulation: Garden, Bloom, BlackHole or PetalDrift
+ |- Timer at 12 fps (exists only while not paused)
+ |- NSStatusItem menu
+ \- Updater
+```
+
+### One frame
+
+1. `AppDelegate.tick` skips windows whose `occlusionState` is not visible.
+2. `WallpaperView.tick(dt)` calls `canvas.step(dt)`.
+3. `updateBackdrop` changes the gradient only if the shown sky changed.
+4. `GlyphView.draw` groups non-empty cells by color and makes one `CTFontDrawGlyphs` call per color.
+
+Windows are rebuilt when screen parameters change. Scenes restart when that happens.
+
+### Canvas
+
+A grid of `cols` x `rows` cells, at least 20 x 15. `chars[i]` is an ASCII byte (32 means empty), `colors[i]` is an index into `inks`, and `i = row * cols + col`. Row 0 is the top.
+
+| Method | Purpose |
+|---|---|
+| `put(x, y, char, color)` | Draws one cell. Ignores spaces, non-ASCII and off-grid positions. |
+| `text(x, y, string, color)` | Copies ASCII bytes into a row. Spaces leave cells untouched. |
+| `clear()` | Empties the grid |
+| `step(dt)` | Advances the scene by `dt` seconds and redraws the grid |
+| `apply(option:animated:)` | Applies a title from the wallpaper's options menu |
+| `plant()` | Behind **Restart Animation** |
+
+Drawing order matters: later calls overwrite earlier ones. To erase a cell, write 32 to `chars` directly.
+
+## Wallpapers
+
+### Garden
+- `step` draws back to front: sky, meteor, birds, hills, flowers, grass, rabbit, petals with butterflies or fireflies, bees, then shed petals.
+- `Flower.growth` below 0 means not sprouted. It passes through stem, bud and open head. After `life` seconds fully grown, `wilt` sheds petals and reseeds it.
+- `wind(x)` is a gentle breeze plus a gust that sweeps across every 14 seconds.
+- `Theme.auto` follows the clock: day 08-17, dusk 06-08 and 17-21, otherwise night. Draw code receives the resolved `mode`.
+- Birds, bees and butterflies are hidden at night. Fireflies appear only at night. Stars and meteors are hidden by day.
+
+### Bloom
+- Four petal rings (`layers`) and a center of seeds on a spiral. The cycle is 48 s, closing over the last 7 s down to a small bud that never disappears.
+- `time` resets each cycle. `clock` never resets. Use `clock` for anything that must stay continuous, such as rotation.
+- Colors live in ten extra `inks` slots (tip and base per ring, two for the center). They start fading 4 s before the cycle ends, over 8 s. A menu pick fades over 1.5 s, or applies at once when paused.
+- `distances` and `angles` are computed once. `box(radius)` limits loops to cells a circle can reach.
+
+### Black Hole
+- `prepareCells` stores everything that does not move for each lit cell. `drawHole` only animates the swirl.
+- The shadow is one column wider on each side, on purpose, so it does not look tall.
+- Seven color slots in `inks`, coolest to hottest, filled from `HoleColor.heat`.
+- Background stars are pushed outward near the hole. `matter` spirals inward.
+- If you change geometry constants, make the change in both `prepareCells` and `drawMatter`.
+
+### Petal Drift
+- Three depth layers, drawn far to near. Near petals are larger and faster.
+- `wind` changes direction smoothly, with a 20 s main period.
+- Each petal keeps a random `shade`, so changing the color set recolors it in place.
+
+## Menu and saved settings
+
+Settings are in `UserDefaults`.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `wallpaper` | String | `Wallpaper` raw value |
+| `theme` | String | Garden sky |
+| `bloomColor` | String | Bloom color set |
+| `blackHoleColor` | String | Black Hole color set |
+| `petalColor` | String | Petal color set |
+| `pauseInLowPower` | Bool | Off by default |
+| `autoUpdate` | Bool | On when not set |
+| `resumePaused` | Bool | One-time flag that keeps a manual pause across an update restart |
+
+Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. All four options submenus are built from `Wallpaper.options`, and only the active one is enabled. The wallpaper handler matches items by title.
+
+**Start at Login** uses `SMAppService.mainApp`. Its state is re-read each time the menu opens.
+
+## Pausing
+
+`isPaused` is a manual pause or (`pauseInLowPower` and macOS Low Power Mode). Call `updatePlayback()` after changing either. It removes or creates the timer and updates the menu. It also runs on `NSProcessInfoPowerStateDidChange`.
+
+A paused view must still show a full picture. When a scene is built or restarted while paused, `warmUp` runs 28 steps of 0.5 s. Every `step` must cope with `dt` of 0 and 0.5.
+
+## Updates and releases
+
+### Flow in `Updater`
+
+1. Runs 15 s after launch and every 6 hours if `autoUpdate` is on, when that setting is turned on, or from the menu.
+2. Reads `releases/latest` from the GitHub API without a token. Drafts and prereleases are not returned.
+3. Compares the tag (optional leading `v`) with `CFBundleShortVersionString`, number by number. Only newer versions install.
+4. Checks that the app is not on a disk image or translocated and that its folder is writable.
+5. Downloads the asset named exactly `AsciiWorld.dmg` and requires its SHA-256 to match the asset's `digest`.
+6. Mounts it read-only, copies `Ascii World.app` to a staging folder, runs `codesign --verify`, and checks the bundle ID and version.
+7. Swaps the app with `replaceItemAt`, starts a shell that reopens it after exit, and quits.
+
+Automatic runs install without asking and fail silently (logged with `NSLog`). A version that failed is not retried automatically until the app restarts. Menu checks ask before installing and show errors.
+
+### Contract: do not break these
+
+Installed copies rely on all of the following. Changing one can strand them on an old version.
+
+- Repo owner and name, and the repo being public
+- Asset name `AsciiWorld.dmg`
+- App name inside the DMG: `Ascii World.app`
+- Bundle ID `local.asciiworld`
+- Numeric dotted tags that match `VERSION` exactly (a leading `v` is tolerated)
+
+### Publishing
+
+Raise `VERSION`, commit, push, then run `bash release.sh`. It requires a clean tree that matches GitHub and a tag that does not exist yet.
+
+### Security
+
+- The checksum and the download both come from GitHub. They catch corruption, not a compromised account or repo.
+- `codesign --verify` on an ad hoc signature checks integrity, not who built the app.
+- Never put a GitHub token in the app or repo. Keep all update URLs HTTPS.
+- Developer ID signing with a signer check would be the next hardening step.
 
 ## Adding a wallpaper
 
-1. Subclass `Canvas`. Override `step(_:theme:)`, and `plant()` for restart behavior.
-2. Add a case to `Wallpaper` and to `makeScene`.
-3. Check the background logic in `WallpaperView.draw`. Every wallpaper except Garden currently gets solid black.
-4. Update `readme.md`.
+1. Subclass `Canvas`. Override `step(_:)`, `apply(option:animated:)` and `plant()`.
+2. Add an options enum with `String` raw values. The first case is the default.
+3. Add a case to `Wallpaper` and cover `makeScene`, `optionsTitle`, `options` and `defaultsKey`.
+4. Check `WallpaperView.updateBackdrop`. Every wallpaper except Garden gets solid black.
+5. Update `readme.md` and this file.
 
 ## Rules
 
-- Grid characters must be ASCII. `put` drops anything else, and a space means an empty cell. To erase a cell, write 32 to `chars` directly.
-- Append new colors to the end of `palette` so existing indices stay valid.
-- `Canvas.inks` starts as a copy of `palette`. `Bloom` appends ten slots to it and blends them for color fades.
-- `Bloom.time` resets every cycle. Use `Bloom.clock` for anything that must stay continuous.
-- Cells are taller than they are wide. Use `aspect` (cell height / width) when drawing round shapes.
-- Keep the menu bar area (`topInset`) a flat color with no characters.
-- Renaming an enum raw value breaks users' saved choice. Menu handlers also match items by these titles, so avoid duplicate titles within a menu.
-- Changing the bundle ID (`local.asciiworld`) resets saved settings and affects the login item.
-- Keep per-frame work light. The timer runs at 12 fps and skips hidden windows.
-- Do not commit build output such as `.dmg` or `.app` files.
+- Grid art must be ASCII.
+- Append new colors to the end of `palette` so existing indices stay valid. `colors` is `UInt8`, so `inks` can hold at most 256.
+- Cells are taller than wide. Multiply row distances by `aspect` (cell height / width) for round shapes.
+- Keep the menu bar strip (`topInset`) flat, with no characters.
+- Keep per-frame work light. Compute anything that depends only on grid size in `init`. Reuse buffers.
+- Do UI work and change `Updater` state on the main thread. Downloading and installing run in the background.
+- Match the existing style: small types, short comments that explain why.
+- Do not commit build output.
+
+## Manual test checklist
+
+- [ ] `bash build.sh` finishes without errors
+- [ ] All four wallpapers animate, and the Garden gradient shows behind the text
+- [ ] Each options submenu changes its wallpaper, and choices survive a relaunch
+- [ ] Pause and Resume work, and switching wallpaper while paused shows a full scene
+- [ ] Low Power Mode pauses and resumes the app when the toggle is on
+- [ ] Multiple displays, and connecting or removing one, work
+- [ ] Start at Login works from Applications, including after an update
+- [ ] An older installed version updates to a newer release and relaunches
+- [ ] **Check for Updates...** reports up to date on the newest version
+- [ ] CPU use in Activity Monitor is reasonable for each wallpaper
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| No published release found | A release exists and is not a draft or prerelease, and the repo is public |
+| Release has no `AsciiWorld.dmg` | It was made by hand. Use `release.sh`. |
+| Wrong identifier or version | The tag does not match the `VERSION` used for the build |
+| Cannot write to the folder | The app is in a folder this account cannot change |
+| GitHub status 403 or 429 | Likely the unauthenticated rate limit. Wait and retry. |
+| See background errors | Search Console for `Ascii World update` |

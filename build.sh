@@ -4,6 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 NAME="Ascii World"
+VERSION="$(tr -d '[:space:]' < VERSION)"
+if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+  echo "VERSION must look like 1.2.0" >&2
+  exit 1
+fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/dmg/$NAME.app"
@@ -11,7 +16,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK/AppIcon.iconset"
 
 echo "Compiling (Apple silicon and Intel)..."
 for ARCH in arm64 x86_64; do
-  swiftc -O -target "$ARCH-apple-macos13.0" main.swift -o "$WORK/AsciiWorld-$ARCH"
+  swiftc -O -target "$ARCH-apple-macos13.0" main.swift updater.swift -o "$WORK/AsciiWorld-$ARCH"
 done
 lipo -create "$WORK/AsciiWorld-arm64" "$WORK/AsciiWorld-x86_64" \
   -output "$APP/Contents/MacOS/AsciiWorld"
@@ -23,7 +28,7 @@ for SIZE in 16 32 128 256 512; do
 done
 iconutil -c icns "$WORK/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -33,8 +38,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>Ascii World</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$VERSION</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
@@ -46,4 +51,6 @@ echo "Creating the disk image..."
 ln -s /Applications "$WORK/dmg/Applications"
 hdiutil create -volname "$NAME" -srcfolder "$WORK/dmg" -ov -format UDZO "$NAME.dmg" >/dev/null
 echo "Done: $PWD/$NAME.dmg"
-open "$NAME.dmg"
+if [[ -z "${NO_OPEN:-}" ]]; then
+  open "$NAME.dmg"
+fi
