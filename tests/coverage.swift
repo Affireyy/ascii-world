@@ -43,22 +43,34 @@ func checkJapaneseLandscape() {
     view.apply(option: Theme.night.rawValue, animated: false)
     view.checkLandscapeSky(.night)
 
-    JapaneseLandscape(cols: 150, rows: 50).checkForegroundDetails()
+    JapaneseLandscape(cols: 150, rows: 50).checkComposition()
 }
 
 private extension JapaneseLandscape {
-    func checkForegroundDetails() {
-        let x = cols * 48 / 100 - 6
-        let ground = rows * 91 / 100
-        func cell(_ x: Int, _ y: Int) -> UInt8 { landscapeChars[y * cols + x] }
-        require(cell(x + 1, ground - 6) == UInt8(ascii: "\\") &&
-                cell(x + 11, ground - 6) == UInt8(ascii: "/"),
-                "The foreground gate must have a recognizable roof")
-        require(cell(x + 6, ground - 2) == 32 && landscapeMask[(ground - 2) * cols + x + 6],
-                "The gate must obscure the house behind its open interior")
-        let bridge = cols * 76 / 100 - 7
-        require(cell(bridge + 2, ground + 1) == UInt8(ascii: "_"),
-                "The foreground bridge must be present on tall displays")
+    func checkComposition() {
+        let trunkY = rows * 90 / 100
+        let left = cols * 15 / 100
+        let right = cols * 85 / 100
+        require(landscapeChars[trunkY * cols + left] == UInt8(ascii: "|") &&
+                landscapeChars[trunkY * cols + right] == UInt8(ascii: "|"),
+                "Both foreground sakura trees must have visible trunks")
+        let center = cols / 2
+        let roofY = rows * 89 / 100 - 5 * min(7, rows / 7)
+        require(landscapeChars[roofY * cols + center] == UInt8(ascii: "_"),
+                "The enlarged pagoda must have a central roof")
+        require(landscapeMask[(roofY + 2) * cols + center],
+                "The pagoda must cover the background")
+        let roof = landscapeChars[(roofY * cols)..<((roofY + 1) * cols)]
+        require(roof.filter { $0 == UInt8(ascii: "_") }.count >= cols / 4,
+                "The pagoda roof must occupy a substantial part of the screen")
+        let pink = [palette.count + 4, palette.count + 5].map(UInt8.init)
+        let leftBlooms = landscapeColors.indices.filter {
+            $0 % cols < cols / 3 && landscapeChars[$0] != 32 && pink.contains(landscapeColors[$0])
+        }.count
+        let rightBlooms = landscapeColors.indices.filter {
+            $0 % cols >= cols * 2 / 3 && landscapeChars[$0] != 32 && pink.contains(landscapeColors[$0])
+        }.count
+        require(leftBlooms > 100 && rightBlooms > 100, "Both trees must have large blossom canopies")
     }
 }
 

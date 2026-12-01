@@ -1299,12 +1299,10 @@ final class JapaneseLandscape: Canvas {
     private func prepareLandscape() {
         landscapeMask = Array(repeating: false, count: chars.count)
         drawMountains()
-        drawDistantVillage()
         drawGround()
-        drawPagoda(center: cols * 32 / 100, ground: rows * 83 / 100, tall: false)
-        drawPagoda(center: cols * 63 / 100, ground: rows * 87 / 100, tall: true)
-        drawSakura(center: cols * 14 / 100, ground: rows * 92 / 100)
-        drawSakura(center: cols * 87 / 100, ground: rows * 95 / 100)
+        drawPagoda(center: cols / 2, ground: rows * 89 / 100)
+        drawSakura(center: cols * 15 / 100, ground: rows * 93 / 100, variant: 0)
+        drawSakura(center: cols * 85 / 100, ground: rows * 93 / 100, variant: 1)
         drawForeground()
         for i in chars.indices where chars[i] != 32 { landscapeMask[i] = true }
         landscapeChars = chars
@@ -1353,27 +1351,6 @@ final class JapaneseLandscape: Canvas {
         }
     }
 
-    private func drawDistantVillage() {
-        guard cols >= 70 && rows >= 24 else { return }
-        let ridge = rows * 77 / 100
-        for x in 0..<cols {
-            let y = ridge + Int((sin(Double(x) * 0.06) * 2).rounded())
-            put(x, y, x % 9 == 0 ? "^" : "~", firstInk + 6)
-            if x % 17 == 0 {
-                text(x - 2, y - 2, " /\\ ", firstInk + 6)
-                text(x - 2, y - 1, "/||\\", firstInk + 6)
-            }
-        }
-        let house = ["   /\\   ", " _/==\\_ ", "  |::|  ", "  |__|  "]
-        for center in [cols * 5 / 100, cols * 48 / 100, cols * 94 / 100] {
-            let base = rows * 88 / 100
-            for (row, line) in house.enumerated() {
-                text(center - 4, base - house.count + row, line,
-                     row == 2 ? 14 : firstInk + 1)
-            }
-        }
-    }
-
     private func drawGround() {
         let horizon = rows * 91 / 100
         for x in 0..<cols {
@@ -1385,17 +1362,18 @@ final class JapaneseLandscape: Canvas {
         }
     }
 
-    private func drawPagoda(center: Int, ground: Int, tall: Bool) {
-        let floors = max(2, min(tall ? 5 : 3, (ground - 3) / 4))
-        let initialHalfWidth = max(3, min(tall ? 7 : 5, cols / 18))
-        let top = ground - floors * 4
+    private func drawPagoda(center: Int, ground: Int) {
+        let floorHeight = max(4, min(7, rows / 7))
+        let floors = max(2, min(5, (ground - 3) / floorHeight))
+        let initialHalfWidth = max(3, min(25, cols * 17 / 100))
+        let top = ground - floors * floorHeight
         text(center - 2, top - 2, " _|_ ", firstInk + 1)
         put(center, top - 3, "|", firstInk + 1)
         for floor in 0..<floors {
             let half = initialHalfWidth + floor
-            let y = top + floor * 4
+            let y = top + floor * floorHeight
             // Erase distant outlines behind the open parts of the building.
-            for row in max(0, y)...min(rows - 1, y + 3) {
+            for row in max(0, y)...min(rows - 1, y + floorHeight - 1) {
                 for x in max(0, center - half - 2)...min(cols - 1, center + half + 2) {
                     chars[row * cols + x] = 32
                     landscapeMask[row * cols + x] = true
@@ -1411,15 +1389,17 @@ final class JapaneseLandscape: Canvas {
             for x in (center - half - 1)...(center + half + 1) {
                 put(x, y + 1, (x - center).isMultiple(of: 3) ? "+" : "=", firstInk + 1)
             }
-            put(center - half + 1, y + 2, "|", firstInk + 3)
-            put(center + half - 1, y + 2, "|", firstInk + 3)
-            for x in (center - half + 2)..<(center + half - 1) {
-                let relative = x - (center - half + 2)
-                put(x, y + 2, relative % 4 == 0 ? "|" : ":", relative % 4 == 0 ? firstInk + 3 : 14)
-                put(x, y + 3, "_", firstInk + 2)
+            for row in 2..<floorHeight {
+                put(center - half + 1, y + row, "|", firstInk + 3)
+                put(center + half - 1, y + row, "|", firstInk + 3)
+                for x in (center - half + 2)..<(center + half - 1) {
+                    let relative = x - (center - half + 2)
+                    let frame = relative % 6 == 0
+                    let sill = row == floorHeight - 1
+                    put(x, y + row, sill ? "_" : (frame ? "|" : ":"),
+                        sill ? firstInk + 2 : (frame ? firstInk + 3 : 14))
+                }
             }
-            put(center - half + 1, y + 3, "|", firstInk + 3)
-            put(center + half - 1, y + 3, "|", firstInk + 3)
             if cols >= 90 && floor < floors - 1 {
                 put(center - half - 1, y + 2, "o", 1)
                 put(center + half + 1, y + 2, "o", 1)
@@ -1428,6 +1408,10 @@ final class JapaneseLandscape: Canvas {
         let half = initialHalfWidth + floors - 1
         let base = max(ground, rows * 91 / 100)
         for y in ground..<base {
+            for x in max(0, center - half + 1)...min(cols - 1, center + half - 1) {
+                chars[y * cols + x] = 32
+                landscapeMask[y * cols + x] = true
+            }
             put(center - half + 1, y, "|", firstInk + 3)
             put(center + half - 1, y, "|", firstInk + 3)
             if y == ground {
@@ -1441,8 +1425,8 @@ final class JapaneseLandscape: Canvas {
         }
     }
 
-    private func drawSakura(center: Int, ground: Int) {
-        let height = max(5, min(12, rows / 3))
+    private func drawSakura(center: Int, ground: Int, variant: Int) {
+        let height = max(5, min(rows * (variant == 0 ? 50 : 44) / 100, ground - 2))
         let crown = ground - height
         for y in crown...ground {
             put(center, y, "|", firstInk + 3)
@@ -1452,8 +1436,8 @@ final class JapaneseLandscape: Canvas {
             put(center - i, crown + height / 2 - i / 2, "/", firstInk + 3)
             put(center + i, crown + height / 2 - i / 2, "\\", firstInk + 3)
         }
-        let radiusX = max(4, min(12, cols / 12))
-        let radiusY = max(2, min(4, rows / 10))
+        let radiusX = max(3, min(24, cols * (variant == 0 ? 10 : 9) / 100))
+        let radiusY = max(2, min(9, rows / 6))
         for cluster in -1...1 {
             let cx = center + cluster * radiusX / 2
             let cy = crown + abs(cluster)
@@ -1461,7 +1445,8 @@ final class JapaneseLandscape: Canvas {
                 for dx in -radiusX...radiusX {
                     let shape = Double(dx * dx) / Double(radiusX * radiusX) +
                                 Double(dy * dy) / Double(radiusY * radiusY)
-                    let hash = abs((dx + radiusX) * 31 + (dy + radiusY) * 17 + cluster * 13 + center)
+                    let hash = abs((dx + radiusX) * 31 + (dy + radiusY) * 17 +
+                                   cluster * 13 + center + variant * 23)
                     if shape <= 1 && hash % 7 != 0 {
                         let glyph: Character = hash % 5 == 0 ? "@" : (hash % 3 == 0 ? "*" : ".")
                         put(cx + dx, cy + dy, glyph, firstInk + 4 + hash % 2)
@@ -1474,26 +1459,6 @@ final class JapaneseLandscape: Canvas {
     private func drawForeground() {
         guard cols >= 90 && rows >= 26 else { return }
         let ground = rows * 91 / 100
-        let gate = [
-            " \\=========/ ",
-            "  |-------|  ",
-            "  |  _|_  |  ",
-            "  |   |   |  ",
-            "  |       |  ",
-            "  |       |  "
-        ]
-        let x = cols * 48 / 100 - 6
-        for y in (ground - gate.count)..<ground {
-            for col in x..<(x + 13) {
-                chars[y * cols + col] = 32
-                landscapeMask[y * cols + col] = true
-            }
-        }
-        for (row, line) in gate.enumerated() {
-            text(x, ground - gate.count + row, line, firstInk + 3)
-        }
-        text(x + 5, ground - 3, "o", 14)
-
         for x in stride(from: 4, to: cols - 3, by: 13) {
             if rows >= 38 && abs(x - cols * 76 / 100) < 11 { continue }
             let y = min(rows - 1, ground + 1 + (x / 13) % 2)

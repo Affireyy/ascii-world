@@ -38,7 +38,7 @@ Rain streams diagonally under a shifting wind, with brighter, more frequent bran
 
 ### Japanese Landscape
 
-Lantern-lit pagodas, a distant village, sakura trees and a garden gate sit beneath a mountain, with drifting petals, clouds and a sky that follows the time of day.
+A large lantern-lit pagoda is framed by two sakura trees, with drifting petals, clouds and a sky that follows the time of day.
 
 ![Animated Japanese Landscape wallpaper](previews/japanese-landscape.gif)
 
