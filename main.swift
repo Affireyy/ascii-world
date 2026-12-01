@@ -1136,6 +1136,7 @@ final class Rainstorm: Canvas {
     }
 
     private let firstInk = palette.count
+    private let swirlInk = palette.count + 4
     private var drops: [Drop] = []
     private var swirls: [Swirl] = []
     private var time = 0.0
@@ -1146,7 +1147,8 @@ final class Rainstorm: Canvas {
 
     override init(cols: Int, rows: Int) {
         super.init(cols: cols, rows: rows)
-        inks += Array(repeating: rgb(0x000000), count: 4)
+        inks += Array(repeating: rgb(0x000000), count: 5)
+        inks[swirlInk] = rgb(0xFFFFFF)
         apply(option: StormColor.electric.rawValue, animated: false)
         plant()
     }
@@ -1175,7 +1177,7 @@ final class Rainstorm: Canvas {
             Swirl(x: .random(in: 0..<Double(cols)),
                   y: .random(in: 2..<Double(rows - 2)),
                   phase: .random(in: 0..<Double.pi * 2),
-                  speed: .random(in: 1.5...3.5))
+                  speed: .random(in: 2...4))
         }
     }
 
@@ -1273,11 +1275,11 @@ final class Rainstorm: Canvas {
             for point in 0..<14 {
                 let progress = Double(point) / 13
                 let radius = 0.4 + progress * 2.4
-                let angle = swirl.phase + time * 2.2 + progress * Double.pi * 3
+                let angle = swirl.phase + time * 2.6 + progress * Double.pi * 3
                 let x = Int(swirl.x + cos(angle) * radius)
                 let y = Int(swirl.y + sin(angle) * radius * 0.55)
                 let character: Character = abs(cos(angle)) > 0.7 ? "~" : (sin(angle) > 0 ? "," : "'")
-                put(x, y, character, firstInk + 1)
+                put(x, y, character, swirlInk)
             }
         }
     }
