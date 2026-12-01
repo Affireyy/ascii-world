@@ -10,7 +10,7 @@ Live, colorful ASCII wallpapers for macOS, written in Swift.
 | **Bloom** | A large flower that opens, turns and closes on a black background. |
 | **Black Hole** | A swirling disk, light bending around the dark center, infalling gas and twinkling stars. |
 | **Petal Drift** | Near and far petals tumbling on a wind that swings from side to side. |
-| **Rainstorm** | Rain streams diagonally under a shifting wind, with white gust lines that occasionally loop and long branching lightning that grows across the black sky. |
+| **Rainstorm** | Rain streams diagonally under a shifting wind, with brighter, more frequent branching lightning that grows across the black sky. |
 
 ## Requirements
 

@@ -158,8 +158,8 @@ enum StormColor: String, CaseIterable {
 
     var colors: [Int] {
         switch self {
-        case .electric: return [0x173A63, 0x2563EB, 0x6EC6FF, 0xF8F7FF]
-        case .violet:   return [0x4C1D95, 0x6D28D9, 0xC77DFF, 0xF8F7FF]
+        case .electric: return [0x173A63, 0x2563EB, 0x6EC6FF, 0xFFFFFF]
+        case .violet:   return [0x4C1D95, 0x6D28D9, 0xC77DFF, 0xFFFFFF]
         case .mono:     return [0x555555, 0x999999, 0xD1D5DB, 0xFFFFFF]
         }
     }
@@ -1126,19 +1126,13 @@ final class Rainstorm: Canvas {
         let shade: Int
     }
 
-    private struct Gust {
-        var x, y, phase, speed: Double
-    }
-
     private struct BoltCell {
         let x, y, stage: Int
         let char: Character
     }
 
     private let firstInk = palette.count
-    private let swirlInk = palette.count + 4
     private var drops: [Drop] = []
-    private var gusts: [Gust] = []
     private var time = 0.0
     private var strikeIn = Double.random(in: 2.5...6)
     private var strikeAge: Double?
@@ -1147,8 +1141,7 @@ final class Rainstorm: Canvas {
 
     override init(cols: Int, rows: Int) {
         super.init(cols: cols, rows: rows)
-        inks += Array(repeating: rgb(0x000000), count: 5)
-        inks[swirlInk] = rgb(0xFFFFFF)
+        inks += Array(repeating: rgb(0x000000), count: 4)
         apply(option: StormColor.electric.rawValue, animated: false)
         plant()
     }
@@ -1162,7 +1155,7 @@ final class Rainstorm: Canvas {
 
     override func plant() {
         time = 0
-        strikeIn = Double.random(in: 2.5...6)
+        strikeIn = Double.random(in: 2...5)
         strikeAge = nil
         bolt.removeAll(keepingCapacity: true)
         boltMaxStage = 0
@@ -1173,18 +1166,11 @@ final class Rainstorm: Canvas {
                  length: .random(in: 2...6),
                  shade: .random(in: 0..<3))
         }
-        gusts = (0..<max(2, cols / 42)).map { _ in
-            Gust(x: .random(in: 0..<Double(cols)),
-                 y: .random(in: 2..<Double(rows - 2)),
-                 phase: .random(in: 0..<12),
-                 speed: .random(in: 2...4))
-        }
     }
 
     override func step(_ dt: Double) {
         time += dt
         clear()
-        drawGusts(dt)
 
         // Shared positive drift keeps drops moving downwind together.
         let windSpeed = 8.5 + 2 * sin(time * 0.12)
@@ -1218,7 +1204,7 @@ final class Rainstorm: Canvas {
         if strikeIn <= 0 {
             makeBolt()
             strikeAge = 0
-            strikeIn = Double.random(in: 5...10)
+            strikeIn = Double.random(in: 4...8)
         }
         if let age = strikeAge {
             let growTime = 1.5
@@ -1245,9 +1231,11 @@ final class Rainstorm: Canvas {
             bolt.append(BoltCell(x: x, y: startY + offset, stage: offset, char: character))
         }
 
-        for index in [length / 3, length * 2 / 3] {
+        let branchRoots = [length / 4, length / 2, length * 3 / 4]
+        for (branch, index) in branchRoots.enumerated() {
             let root = bolt[index]
-            let direction = root.x < cols / 2 ? 1 : -1
+            let towardEdge = root.x < cols / 2 ? 1 : -1
+            let direction = branch.isMultiple(of: 2) ? towardEdge : -towardEdge
             let available = direction > 0 ? cols - root.x - 1 : root.x
             let branchLength = min(Int.random(in: 8...14), available)
             guard branchLength > 0 else { continue }
@@ -1260,43 +1248,6 @@ final class Rainstorm: Canvas {
             }
         }
         boltMaxStage = bolt.map(\.stage).max() ?? 0
-    }
-
-    private func drawGusts(_ dt: Double) {
-        for i in gusts.indices {
-            gusts[i].x += gusts[i].speed * dt
-            if gusts[i].x > Double(cols + 8) {
-                gusts[i].x = -8
-                gusts[i].y = .random(in: 2..<Double(rows - 2))
-            }
-
-            let gust = gusts[i]
-            let centerX = Int(gust.x) - 4
-            let centerY = Int(gust.y)
-            for tail in 0..<8 {
-                put(Int(gust.x) - tail, centerY, tail == 0 ? "~" : "-", swirlInk)
-            }
-
-            let cycle = (time + gust.phase).truncatingRemainder(dividingBy: 12)
-            guard cycle >= 8 else { continue }
-            let progress = (cycle - 8) / 2
-            let radiusX = 0.5 + 1.5 * sin(progress * Double.pi)
-            let radiusY = radiusX * 0.55
-            for point in 0..<12 {
-                let angle = Double(point) * Double.pi / 6 + progress * Double.pi * 2
-                let x = Int(Double(centerX) + cos(angle) * radiusX)
-                let y = Int(Double(centerY) + sin(angle) * radiusY)
-                let character: Character
-                if abs(sin(angle)) < 0.25 {
-                    character = "|"
-                } else if abs(cos(angle)) < 0.25 {
-                    character = "-"
-                } else {
-                    character = sin(angle) * cos(angle) > 0 ? "/" : "\\"
-                }
-                put(x, y, character, swirlInk)
-            }
-        }
     }
 }
 

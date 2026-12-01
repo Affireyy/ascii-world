@@ -108,8 +108,8 @@ Drawing order matters: later calls overwrite earlier ones. To erase a cell, writ
 - Each petal keeps a random `shade`, so changing the color set recolors it in place.
 
 ### Rainstorm
-- Individually colored ASCII rain shares a slowly shifting downwind drift and varied fall speeds; white wind lines move forward and occasionally curl into loops.
-- Long branching lightning bolts grow over multiple frames at irregular intervals. Thunder is represented visually; the wallpaper does not play audio.
+- Individually colored ASCII rain shares a slowly shifting downwind drift and varied fall speeds.
+- Bright branching lightning strikes appear more often and grow over multiple frames. Thunder is represented visually; the wallpaper does not play audio.
 - `StormColor` provides the rain and bolt colors.
 
 ## Menu and saved settings
