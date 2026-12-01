@@ -20,7 +20,8 @@ Repository: https://github.com/affireyy/ascii-world (public, default branch `mai
 | `VERSION` | The one place the version number is set, for example `1.2.0` |
 | `build.sh` | Compiles, makes the icon and app bundle, signs it and creates the DMG |
 | `release.sh` | Builds and publishes a GitHub release |
-| `tests/` | Focused macOS checks for coverage detection and playback timers |
+| `tests/` | Focused macOS checks for coverage detection, playback and menu settings |
+| `previews/` | Default-setting GIF recordings for the README |
 | `icon.png` | 1024 x 1024 source for the app icon |
 | `readme.md` | User documentation |
 | `agent.md` | This guide |
@@ -33,7 +34,7 @@ Needs macOS with Apple's Command Line Tools (`xcode-select --install`).
 ```bash
 bash build.sh              # build the DMG and open it
 NO_OPEN=1 bash build.sh    # build without opening it
-bash tests/test-coverage.sh # run coverage and playback checks on macOS
+bash tests/test-coverage.sh # run coverage, playback and menu checks on macOS
 ```
 
 `build.sh` compiles `main.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
@@ -52,7 +53,7 @@ AppDelegate
  |    \- WallpaperView
  |         |- BackdropView   CAGradientLayer, changes only with the sky
  |         |- GlyphView      transparent, draws the characters
- |         \- Canvas         the simulation: Garden, Bloom, BlackHole, PetalDrift or Rainstorm
+ |         \- Canvas         the simulation: Garden, Bloom, BlackHole, PetalDrift, Rainstorm or JapaneseLandscape
  |- Timer at 12 fps (exists only while a display can animate)
  |- Optional 1 s coverage timer
  |- NSStatusItem menu
@@ -115,6 +116,11 @@ Drawing order matters: later calls overwrite earlier ones. To erase a cell, writ
 - Bright branching lightning strikes appear more often and grow over multiple frames. Thunder is represented visually; the wallpaper does not play audio.
 - `StormColor` provides the rain and bolt colors.
 
+### Japanese Landscape
+- A mountain, tiered pagodas and sakura trees form a layered scene; petals drift, clouds move and stars twinkle.
+- `Theme` controls the sky independently of Garden, including the clock-following default.
+- Static landscape characters and building occlusion are prepared once per grid size.
+
 ## Menu and saved settings
 
 Settings are in `UserDefaults`.
@@ -126,12 +132,14 @@ Settings are in `UserDefaults`.
 | `bloomColor` | String | Bloom color set |
 | `blackHoleColor` | String | Black Hole color set |
 | `petalColor` | String | Petal color set |
+| `stormColor` | String | Rainstorm color set |
+| `landscapeSky` | String | Japanese Landscape sky |
 | `pauseInLowPower` | Bool | Off by default |
 | `pauseWhenCovered` | Bool | Off by default; pauses each display covered by one fullscreen or maximized window |
 | `autoUpdate` | Bool | On when not set |
 | `resumePaused` | Bool | One-time flag that keeps a manual pause across an update restart |
 
-Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. All five options submenus are built from `Wallpaper.options`, and only the active one is enabled. The wallpaper handler matches items by title.
+Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. The single **Wallpaper Options** submenu is rebuilt from the selected `Wallpaper.options`. The wallpaper handler matches items by title.
 
 **Start at Login** uses `SMAppService.mainApp`. Its state is re-read each time the menu opens.
 
@@ -182,8 +190,8 @@ Raise `VERSION`, commit, push, then run `bash release.sh`. It requires a clean t
 
 1. Subclass `Canvas`. Override `step(_:)`, `apply(option:animated:)` and `plant()`.
 2. Add an options enum with `String` raw values. The first case is the default.
-3. Add a case to `Wallpaper` and cover `makeScene`, `optionsTitle`, `options` and `defaultsKey`.
-4. Check `WallpaperView.updateBackdrop`. Every wallpaper except Garden gets solid black.
+3. Add a case to `Wallpaper` and cover `makeScene`, `options` and `defaultsKey`.
+4. Check `WallpaperView.updateBackdrop`. Garden and Japanese Landscape use a sky gradient; the other wallpapers use solid black.
 5. Update `readme.md` and this file.
 
 ## Rules
@@ -200,8 +208,8 @@ Raise `VERSION`, commit, push, then run `bash release.sh`. It requires a clean t
 ## Manual test checklist
 
 - [ ] `bash build.sh` finishes without errors
-- [ ] All five wallpapers animate, and the Garden gradient shows behind the text
-- [ ] Each options submenu changes its wallpaper, and choices survive a relaunch
+- [ ] All six wallpapers animate, and the Garden and Japanese Landscape gradients show behind the text
+- [ ] Wallpaper Options changes with the selected wallpaper, and choices survive a relaunch
 - [ ] Pause and Resume work, and switching wallpaper while paused shows a full scene
 - [ ] Low Power Mode pauses and resumes the app when the toggle is on
 - [ ] With Pause When Covered on, fullscreen and maximized windows pause their display and uncovering resumes it; other displays keep animating

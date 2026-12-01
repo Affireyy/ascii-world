@@ -4,7 +4,7 @@ Live, colorful ASCII wallpapers for macOS, written in Swift.
 
 ## Wallpapers
 
-These previews show the default options. Garden's default sky follows the time of day.
+These previews are 10-second recordings with the default options, not live previews; their loops may not be seamless. Garden and Japanese Landscape default to a sky that follows the time of day.
 
 ### Garden
 
@@ -36,6 +36,12 @@ Rain streams diagonally under a shifting wind, with brighter, more frequent bran
 
 ![Animated Rainstorm wallpaper](previews/rainstorm.gif)
 
+### Japanese Landscape
+
+Tiered pagodas and sakura trees stand beneath a mountain, with drifting petals, clouds and a sky that follows the time of day.
+
+![Animated Japanese Landscape wallpaper](previews/japanese-landscape.gif)
+
 ## Requirements
 
 - macOS 13 or later
@@ -57,12 +63,8 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 
 | Menu item | What it does |
 |---|---|
-| Garden / Bloom / Black Hole / Petal Drift / Rainstorm | Switches wallpaper |
-| Garden Sky | Auto (follows clock), Day, Dusk or Night |
-| Bloom Colors | A color set, or Cycle Through All |
-| Black Hole Colors | Classic, Gold, Ice, Violet, Emerald or Monochrome |
-| Petal Colors | Mixed, Cherry Blossom, Autumn, Ocean Breeze, Lilac, Golden or Snow White |
-| Storm Colors | Electric Blue, Violet or Monochrome |
+| Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape | Switches wallpaper |
+| Wallpaper Options | Shows settings for the selected wallpaper: Garden or landscape sky, Bloom colors, Black Hole colors, Petal colors or Storm colors |
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Restarts the current wallpaper's animation |
 | Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |
@@ -73,7 +75,7 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 | Start at Login | Opens the app when you log in. Install it in Applications first. |
 | Quit Ascii World | Closes the app and reveals your normal wallpaper |
 
-Only the active wallpaper's options menu is enabled. Your wallpaper, each wallpaper's option and the pause settings are saved.
+Your wallpaper, each wallpaper's option and the pause settings are saved.
 
 ## Updates
 

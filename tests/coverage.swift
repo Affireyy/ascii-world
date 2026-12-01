@@ -14,7 +14,75 @@ func windowInfo(_ rect: CGRect, pid: Int = 123, layer: Int = 0, alpha: Double = 
     ]
 }
 
+func checkJapaneseLandscape() {
+    for (width, height) in [(20, 15), (20, 100), (50, 80), (150, 50), (300, 20)] {
+        let scene = Wallpaper.japaneseLandscape.makeScene(cols: width, rows: height, aspect: 1.8)
+        guard let landscape = scene as? JapaneseLandscape else { fatalError("Wrong landscape scene") }
+        scene.step(0)
+        require(landscape.mode == Theme.auto.resolved, "Default landscape sky must follow the clock")
+        for theme in [Theme.day, .dusk, .night] {
+            scene.apply(option: theme.rawValue, animated: false)
+            scene.step(0)
+            require(landscape.mode == theme, "Landscape must use the selected sky")
+            require(scene.chars.contains { $0 != 32 }, "Landscape must be visible while paused")
+            require(scene.chars.allSatisfy { $0 < 128 }, "Landscape must use ASCII characters")
+            require(scene.colors.allSatisfy { Int($0) < scene.inks.count }, "Landscape colors must be valid")
+        }
+        let first = scene.chars
+        for _ in 0..<28 { scene.step(0.5) }
+        require(scene.chars != first, "Landscape must animate")
+        scene.plant()
+        scene.step(0)
+        require(landscape.mode == .night, "Restart must preserve the selected sky")
+    }
+
+    let view = WallpaperView(frame: NSRect(x: 0, y: 0, width: 800, height: 450),
+                             topInset: 24, wallpaper: .japaneseLandscape,
+                             option: Theme.day.rawValue, still: true)
+    view.checkLandscapeSky(.day)
+    view.apply(option: Theme.night.rawValue, animated: false)
+    view.checkLandscapeSky(.night)
+}
+
+private extension WallpaperView {
+    func checkLandscapeSky(_ expected: Theme) {
+        require((canvas as? JapaneseLandscape)?.mode == expected && shownSky == expected,
+                "Landscape and backdrop must use the chosen sky")
+    }
+}
+
 private extension AppDelegate {
+    func checkMenuSettings() {
+        let defaults = UserDefaults.standard
+        let keys = ["wallpaper"] + Wallpaper.allCases.map(\.defaultsKey)
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) {
+                if let value = value {
+                    defaults.set(value, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+            NSStatusBar.system.removeStatusItem(statusItem)
+        }
+
+        buildMenu()
+        for choice in Wallpaper.allCases {
+            pickWallpaper(wallpaperItems[choice]!)
+            let submenu = optionsItem.submenu!
+            require(submenu.items.map(\.title) == choice.options, "Options must match the selected wallpaper")
+            require(wallpaperItems[choice]?.state == .on, "Selected wallpaper must be checked")
+            let option = choice.options.last!
+            pickOption(submenu.items.last!)
+            require(choice.savedOption == option, "Menu selection must persist its wallpaper option")
+            require(submenu.items.last?.state == .on, "Menu selection must update the checkmark")
+            pickOption(submenu.items.first!)
+            require(choice.savedOption == choice.options.first, "Menu option selection must update the model")
+            require(submenu.items.first?.state == .on, "Menu option selection must update the checkmark")
+        }
+    }
+
     func checkPlaybackTimers() {
         let first = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
                              styleMask: .borderless, backing: .buffered, defer: false)
@@ -76,4 +144,6 @@ canvas.clear()
 require(canvas.chars.allSatisfy { $0 == 32 }, "Clearing must empty every cell")
 require(previous[0] == 88, "Clearing must preserve shared array snapshots")
 AppDelegate().checkPlaybackTimers()
-print("Coverage, playback timer and canvas checks passed")
+AppDelegate().checkMenuSettings()
+checkJapaneseLandscape()
+print("Coverage, playback, canvas, menu settings and landscape checks passed")

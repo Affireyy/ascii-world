@@ -58,6 +58,7 @@ enum Wallpaper: String, CaseIterable {
     case blackHole = "Black Hole"
     case petalDrift = "Petal Drift"
     case rainstorm = "Rainstorm"
+    case japaneseLandscape = "Japanese Landscape"
 
     func makeScene(cols: Int, rows: Int, aspect: Double) -> Canvas {
         switch self {
@@ -66,17 +67,7 @@ enum Wallpaper: String, CaseIterable {
         case .blackHole: return BlackHole(cols: cols, rows: rows, aspect: aspect)
         case .petalDrift: return PetalDrift(cols: cols, rows: rows)
         case .rainstorm: return Rainstorm(cols: cols, rows: rows)
-        }
-    }
-
-    // Each wallpaper has one submenu of options.
-    var optionsTitle: String {
-        switch self {
-        case .garden: return "Garden Sky"
-        case .bloom: return "Bloom Colors"
-        case .blackHole: return "Black Hole Colors"
-        case .petalDrift: return "Petal Colors"
-        case .rainstorm: return "Storm Colors"
+        case .japaneseLandscape: return JapaneseLandscape(cols: cols, rows: rows)
         }
     }
 
@@ -88,6 +79,7 @@ enum Wallpaper: String, CaseIterable {
         case .blackHole: return HoleColor.allCases.map { $0.rawValue }
         case .petalDrift: return PetalColor.allCases.map { $0.rawValue }
         case .rainstorm: return StormColor.allCases.map { $0.rawValue }
+        case .japaneseLandscape: return Theme.allCases.map { $0.rawValue }
         }
     }
 
@@ -98,6 +90,7 @@ enum Wallpaper: String, CaseIterable {
         case .blackHole: return "blackHoleColor"
         case .petalDrift: return "petalColor"
         case .rainstorm: return "stormColor"
+        case .japaneseLandscape: return "landscapeSky"
         }
     }
 
@@ -1253,6 +1246,214 @@ final class Rainstorm: Canvas {
     }
 }
 
+// MARK: - Japanese Landscape
+
+final class JapaneseLandscape: Canvas {
+    private struct Petal {
+        var x, y, speed, phase: Double
+        let shade: Int
+    }
+
+    private let firstInk = palette.count
+    private var petals: [Petal] = []
+    private var landscapeChars: [UInt8] = []
+    private var landscapeColors: [UInt8] = []
+    private var landscapeMask: [Bool] = []
+    private var time = 0.0
+    private var theme = Theme.auto
+    private(set) var mode = Theme.night
+
+    override init(cols: Int, rows: Int) {
+        super.init(cols: cols, rows: rows)
+        inks += [rgb(0x8393A9), rgb(0x8293A5), rgb(0xDCC8B5),
+                 rgb(0xAF7C82), rgb(0xD65D89), rgb(0xFFB4CE), rgb(0x8B9F83)]
+        prepareLandscape()
+        plant()
+    }
+
+    override func apply(option: String, animated: Bool) {
+        theme = Theme(rawValue: option) ?? .auto
+    }
+
+    override func plant() {
+        time = 0
+        petals = (0..<max(8, cols * rows / 260)).map { _ in
+            Petal(x: .random(in: 0..<Double(cols)), y: .random(in: 0..<Double(rows)),
+                  speed: .random(in: 0.5...1.4), phase: .random(in: 0...(2 * .pi)),
+                  shade: .random(in: 0...1))
+        }
+    }
+
+    override func step(_ dt: Double) {
+        time += dt
+        mode = theme.resolved
+        clear()
+        drawSky()
+        for i in landscapeMask.indices where landscapeMask[i] {
+            chars[i] = landscapeChars[i]
+            colors[i] = landscapeColors[i]
+        }
+        drawPetals(dt)
+    }
+
+    private func prepareLandscape() {
+        landscapeMask = Array(repeating: false, count: chars.count)
+        drawMountains()
+        drawGround()
+        drawPagoda(center: cols * 32 / 100, ground: rows * 83 / 100, tall: false)
+        drawPagoda(center: cols * 63 / 100, ground: rows * 87 / 100, tall: true)
+        drawSakura(center: cols * 14 / 100, ground: rows * 92 / 100)
+        drawSakura(center: cols * 87 / 100, ground: rows * 95 / 100)
+        for i in chars.indices where chars[i] != 32 { landscapeMask[i] = true }
+        landscapeChars = chars
+        landscapeColors = colors
+    }
+
+    private func drawSky() {
+        if mode != .day {
+            for i in 0..<max(8, cols * rows / 260) {
+                let x = (i * 43 + 17) % cols
+                let y = (i * 19 + 3) % max(1, rows / 2)
+                let bright = sin(time * 0.7 + Double(i) * 2.3) > 0.7
+                put(x, y, bright ? "+" : ".", bright ? 12 : 13)
+            }
+        }
+        let orb = mode == .night ? [" .--. ", "(  _ )", " '--' "] :
+                                  [" \\ | / ", "-(   )-", " / | \\ "]
+        for (y, line) in orb.enumerated() {
+            text(cols * 78 / 100, 2 + y, line, 14)
+        }
+        let clouds = ["   .--.   ", ".-(    ). ", "(__.__.__)"]
+        for i in 0..<max(2, cols / 75) {
+            let span = Double(cols + 14)
+            let x = Int((Double(i * cols / max(2, cols / 75)) + time * (0.25 + Double(i) * 0.06))
+                .truncatingRemainder(dividingBy: span)) - 12
+            let y = 3 + (i * 5) % max(1, rows / 5)
+            for (offset, line) in clouds.enumerated() { text(x, y + offset, line, 13) }
+        }
+    }
+
+    private func drawMountains() {
+        let peakX = cols * 49 / 100
+        let peakY = max(6, rows * 30 / 100)
+        let baseY = rows * 73 / 100
+        let halfWidth = max(6, cols * 24 / 100)
+        for x in max(0, peakX - halfWidth)...min(cols - 1, peakX + halfWidth) {
+            let distance = abs(x - peakX)
+            let y = peakY + distance * max(1, baseY - peakY) / halfWidth
+            put(x, y, x < peakX ? "/" : (x == peakX ? "^" : "\\"), firstInk)
+            if distance < halfWidth / 4 && y + 1 < baseY {
+                put(x, y + 1, distance % 3 == 0 ? "'" : ".", 27)
+            }
+        }
+    }
+
+    private func drawGround() {
+        let horizon = rows * 91 / 100
+        for x in 0..<cols {
+            let y = min(rows - 1, horizon + Int(sin(Double(x) * 0.07)))
+            put(x, y, x % 5 == 0 ? "w" : "_", firstInk + 6)
+            if x % 13 < 5 && y + 2 < rows {
+                put(x, y + 2, "~", 4)
+            }
+        }
+    }
+
+    private func drawPagoda(center: Int, ground: Int, tall: Bool) {
+        let floors = max(2, min(tall ? 5 : 3, (ground - 3) / 4))
+        let initialHalfWidth = max(3, min(tall ? 7 : 5, cols / 18))
+        let top = ground - floors * 4
+        text(center - 2, top - 2, " _|_ ", firstInk + 1)
+        put(center, top - 3, "|", firstInk + 1)
+        for floor in 0..<floors {
+            let half = initialHalfWidth + floor
+            let y = top + floor * 4
+            // Erase distant outlines behind the open parts of the building.
+            for row in max(0, y)...min(rows - 1, y + 3) {
+                for x in max(0, center - half - 2)...min(cols - 1, center + half + 2) {
+                    chars[row * cols + x] = 32
+                    landscapeMask[row * cols + x] = true
+                }
+            }
+            put(center - half, y, "/", firstInk + 1)
+            put(center + half, y, "\\", firstInk + 1)
+            for x in (center - half + 1)..<(center + half) {
+                put(x, y, "_", firstInk + 1)
+            }
+            put(center - half - 2, y + 1, "\\", firstInk + 1)
+            put(center + half + 2, y + 1, "/", firstInk + 1)
+            for x in (center - half - 1)...(center + half + 1) {
+                put(x, y + 1, "=", firstInk + 1)
+            }
+            put(center - half + 1, y + 2, "|", firstInk + 3)
+            put(center + half - 1, y + 2, "|", firstInk + 3)
+            for x in (center - half + 2)..<(center + half - 1) {
+                let relative = x - (center - half + 2)
+                put(x, y + 2, relative % 4 == 0 ? "|" : ":", relative % 4 == 0 ? firstInk + 3 : 14)
+                put(x, y + 3, "_", firstInk + 2)
+            }
+            put(center - half + 1, y + 3, "|", firstInk + 3)
+            put(center + half - 1, y + 3, "|", firstInk + 3)
+        }
+        let half = initialHalfWidth + floors - 1
+        let base = max(ground, rows * 91 / 100)
+        for y in ground..<base {
+            put(center - half + 1, y, "|", firstInk + 3)
+            put(center + half - 1, y, "|", firstInk + 3)
+            if y == ground {
+                for x in (center - half + 2)..<(center + half - 1) {
+                    put(x, y, "_", firstInk + 2)
+                }
+            }
+        }
+        for x in (center - half)...(center + half) {
+            put(x, base, "=", firstInk + 2)
+        }
+    }
+
+    private func drawSakura(center: Int, ground: Int) {
+        let height = max(5, min(12, rows / 3))
+        let crown = ground - height
+        for y in crown...ground {
+            put(center, y, "|", firstInk + 3)
+            if y > crown + height / 2 { put(center + 1, y, "|", firstInk + 3) }
+        }
+        for i in 1...max(2, height / 2) {
+            put(center - i, crown + height / 2 - i / 2, "/", firstInk + 3)
+            put(center + i, crown + height / 2 - i / 2, "\\", firstInk + 3)
+        }
+        let radiusX = max(4, min(12, cols / 12))
+        let radiusY = max(2, min(4, rows / 10))
+        for cluster in -1...1 {
+            let cx = center + cluster * radiusX / 2
+            let cy = crown + abs(cluster)
+            for dy in -radiusY...radiusY {
+                for dx in -radiusX...radiusX {
+                    let shape = Double(dx * dx) / Double(radiusX * radiusX) +
+                                Double(dy * dy) / Double(radiusY * radiusY)
+                    let hash = abs((dx + radiusX) * 31 + (dy + radiusY) * 17 + cluster * 13 + center)
+                    if shape <= 1 && hash % 7 != 0 {
+                        let glyph: Character = hash % 5 == 0 ? "@" : (hash % 3 == 0 ? "*" : ".")
+                        put(cx + dx, cy + dy, glyph, firstInk + 4 + hash % 2)
+                    }
+                }
+            }
+        }
+    }
+
+    private func drawPetals(_ dt: Double) {
+        for i in petals.indices {
+            petals[i].x += (0.8 + 0.5 * sin(time * 0.4 + petals[i].phase)) * dt
+            petals[i].y += petals[i].speed * dt
+            if petals[i].x >= Double(cols) { petals[i].x -= Double(cols) }
+            if petals[i].y >= Double(rows) { petals[i].y -= Double(rows) }
+            let petal = petals[i]
+            let glyph: Character = sin(time * 1.5 + petal.phase) > 0 ? "'" : ","
+            put(Int(petal.x), Int(petal.y), glyph, firstInk + 4 + petal.shade)
+        }
+    }
+}
+
 // MARK: - Rendering
 
 // Draws only the characters, on a transparent background.
@@ -1401,7 +1602,7 @@ final class WallpaperView: NSView {
     }
 
     private func updateBackdrop() {
-        let sky = (canvas as? Garden)?.mode ?? .auto   // .auto means plain black
+        let sky = (canvas as? Garden)?.mode ?? (canvas as? JapaneseLandscape)?.mode ?? .auto
         guard sky != shownSky else { return }
         shownSky = sky
         let black = rgb(0x000000)
@@ -1439,7 +1640,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pauseItem: NSMenuItem!
     private var lowPowerItem: NSMenuItem!
     private var coveredItem: NSMenuItem!
-    private var optionMenus: [Wallpaper: NSMenuItem] = [:]
+    private var wallpaperItems: [Wallpaper: NSMenuItem] = [:]
+    private var optionsItem: NSMenuItem!
     private let updater = Updater()
     private var autoUpdateItem: NSMenuItem!
     private var wallpaper = Wallpaper(
@@ -1606,27 +1808,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for w in Wallpaper.allCases {
             let item = add(w.rawValue, #selector(pickWallpaper(_:)))
             item.state = w == wallpaper ? .on : .off
+            wallpaperItems[w] = item
         }
         menu.addItem(.separator())
 
-        for w in Wallpaper.allCases {
-            let submenu = NSMenu()
-            submenu.autoenablesItems = false
-            let chosen = w.savedOption
-            for option in w.options {
-                let item = NSMenuItem(title: option, action: #selector(pickOption(_:)),
-                                      keyEquivalent: "")
-                item.target = self
-                item.representedObject = w.rawValue
-                item.state = option == chosen ? .on : .off
-                submenu.addItem(item)
-            }
-            let parent = NSMenuItem(title: w.optionsTitle, action: nil, keyEquivalent: "")
-            parent.submenu = submenu
-            parent.isEnabled = w == wallpaper
-            menu.addItem(parent)
-            optionMenus[w] = parent
-        }
+        optionsItem = NSMenuItem(title: "Wallpaper Options", action: nil, keyEquivalent: "")
+        optionsItem.submenu = NSMenu()
+        optionsItem.submenu?.autoenablesItems = false
+        menu.addItem(optionsItem)
+        updateOptionsMenu()
         menu.addItem(.separator())
 
         pauseItem = add("Pause", #selector(togglePause), "p")
@@ -1744,10 +1934,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let picked = Wallpaper(rawValue: sender.title) else { return }
         wallpaper = picked
         UserDefaults.standard.set(picked.rawValue, forKey: "wallpaper")
-        for item in sender.menu?.items ?? [] where Wallpaper(rawValue: item.title) != nil {
-            item.state = item === sender ? .on : .off
+        for (w, item) in wallpaperItems {
+            item.state = w == picked ? .on : .off
         }
-        for (w, item) in optionMenus { item.isEnabled = w == picked }
+        updateOptionsMenu()
         for window in windows {
             (window.contentView as? WallpaperView)?.show(picked, option: picked.savedOption,
                                                         still: isStill(window))
@@ -1756,14 +1946,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pickOption(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String,
-              let target = Wallpaper(rawValue: name) else { return }
+              let target = Wallpaper(rawValue: name), target == wallpaper else { return }
         UserDefaults.standard.set(sender.title, forKey: target.defaultsKey)
-        for item in sender.menu?.items ?? [] {
-            item.state = item === sender ? .on : .off
-        }
+        updateOptionsMenu()
         for window in windows {
             guard let view = window.contentView as? WallpaperView, view.wallpaper == target else { continue }
             view.apply(option: sender.title, animated: !isStill(window))
+        }
+    }
+
+    private func updateOptionsMenu() {
+        guard let submenu = optionsItem?.submenu else { return }
+        submenu.removeAllItems()
+        for option in wallpaper.options {
+            let item = NSMenuItem(title: option, action: #selector(pickOption(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = wallpaper.rawValue
+            item.state = option == wallpaper.savedOption ? .on : .off
+            submenu.addItem(item)
         }
     }
 
