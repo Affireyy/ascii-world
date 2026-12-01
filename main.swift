@@ -251,7 +251,9 @@ class Canvas {
     }
 
     func clear() {
-        for i in chars.indices { chars[i] = 32 }
+        chars.withUnsafeMutableBufferPointer { buffer in
+            buffer.baseAddress?.update(repeating: 32, count: buffer.count)
+        }
     }
 
     func put(_ x: Int, _ y: Int, _ c: Character, _ color: Int) {
@@ -1291,14 +1293,16 @@ final class GlyphView: NSView {
             batchPoints[c].removeAll(keepingCapacity: true)
         }
         let descent = CTFontGetDescent(font)
+        let chars = canvas.chars
+        let colors = canvas.colors
 
         for row in 0..<canvas.rows {
             let y = sceneTop - CGFloat(row + 1) * cellH + descent
             for col in 0..<canvas.cols {
                 let i = row * canvas.cols + col
-                let ch = canvas.chars[i]
+                let ch = chars[i]
                 if ch == 32 { continue }
-                let color = Int(canvas.colors[i])
+                let color = Int(colors[i])
                 batchGlyphs[color].append(glyphs[Int(ch)])
                 batchPoints[color].append(CGPoint(x: CGFloat(col) * cellW, y: y))
             }
@@ -1411,15 +1415,30 @@ final class WallpaperView: NSView {
 
 // MARK: - App
 
+private func coversScreen(_ info: [String: Any], visible: CGRect, ownPID: pid_t) -> Bool {
+    guard let pid = info[kCGWindowOwnerPID as String] as? NSNumber,
+          pid.int32Value != ownPID,
+          let layer = info[kCGWindowLayer as String] as? NSNumber, layer.intValue == 0,
+          let alpha = info[kCGWindowAlpha as String] as? NSNumber, alpha.doubleValue >= 0.99,
+          let bounds = info[kCGWindowBounds as String] as? [String: Any],
+          let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+    return rect.insetBy(dx: -2, dy: -2).contains(visible)
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var loginItem: NSMenuItem!
     private var windows: [NSWindow] = []
     private var statusItem: NSStatusItem!
     private var timer: Timer?
+    private var coverageTimer: Timer?
+    private var coveredWindows: Set<Int> = []
+    private var reportedCoverageError = false
     private var userPaused = false
     private var pauseInLowPower = UserDefaults.standard.bool(forKey: "pauseInLowPower")
+    private var pauseWhenCovered = UserDefaults.standard.bool(forKey: "pauseWhenCovered")
     private var pauseItem: NSMenuItem!
     private var lowPowerItem: NSMenuItem!
+    private var coveredItem: NSMenuItem!
     private var optionMenus: [Wallpaper: NSMenuItem] = [:]
     private let updater = Updater()
     private var autoUpdateItem: NSMenuItem!
@@ -1476,11 +1495,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.orderFront(nil)
             return window
         }
+        if statusItem != nil { refreshCoverage() }
     }
 
-    // The timer only exists while animating, so a paused app isn't woken 12 times a second.
     private func updatePlayback() {
-        if isPaused {
+        if isPaused || !pauseWhenCovered {
+            coverageTimer?.invalidate()
+            coverageTimer = nil
+            coveredWindows.removeAll()
+        } else if coverageTimer == nil {
+            refreshCoverage()
+            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshCoverage() }
+            t.tolerance = 0.1
+            RunLoop.main.add(t, forMode: .common)
+            coverageTimer = t
+        }
+        updateAnimationTimer()
+        updatePauseItems()
+    }
+
+    private func updateAnimationTimer() {
+        let allCovered = pauseWhenCovered && !windows.isEmpty &&
+            windows.allSatisfy { coveredWindows.contains($0.windowNumber) }
+        if isPaused || allCovered {
             timer?.invalidate()
             timer = nil
         } else if timer == nil {
@@ -1489,7 +1526,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             RunLoop.main.add(t, forMode: .common)
             timer = t
         }
-        updatePauseItems()
+    }
+
+    private func refreshCoverage() {
+        guard pauseWhenCovered && !isPaused else {
+            coveredWindows.removeAll()
+            updateAnimationTimer()
+            return
+        }
+        guard let infos = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else {
+            if !reportedCoverageError {
+                NSLog("Ascii World: unable to inspect windows for coverage")
+                reportedCoverageError = true
+            }
+            coveredWindows.removeAll()
+            updateAnimationTimer()
+            return
+        }
+        reportedCoverageError = false
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        coveredWindows = Set(windows.compactMap { window in
+            guard let screen = window.screen,
+                  let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            else {
+                NSLog("Ascii World: unable to identify a wallpaper display for coverage")
+                return nil
+            }
+            let display = CGDisplayBounds(number.uint32Value)
+            let frame = screen.frame
+            let visible = screen.visibleFrame
+            let area = CGRect(x: display.minX + visible.minX - frame.minX,
+                              y: display.minY + frame.maxY - visible.maxY,
+                              width: visible.width, height: visible.height)
+            return infos.contains { coversScreen($0, visible: area, ownPID: ownPID) }
+                ? window.windowNumber : nil
+        })
+        updateAnimationTimer()
     }
 
     private func updatePauseItems() {
@@ -1501,17 +1575,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         pauseItem.isEnabled = !pausedForPower
         lowPowerItem.state = pauseInLowPower ? .on : .off
+        coveredItem.state = pauseWhenCovered ? .on : .off
     }
 
     private func tick() {
         // Skip hidden desktops (covered by windows, display asleep) to save power.
-        for window in windows where window.occlusionState.contains(.visible) {
+        for window in windows where !coveredWindows.contains(window.windowNumber) &&
+            window.occlusionState.contains(.visible) {
             (window.contentView as? WallpaperView)?.tick(1 / fps)
         }
     }
 
-    private var views: [WallpaperView] {
-        windows.compactMap { $0.contentView as? WallpaperView }
+    private func isStill(_ window: NSWindow) -> Bool {
+        isPaused || coveredWindows.contains(window.windowNumber)
     }
 
     private func buildMenu() {
@@ -1556,6 +1632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pauseItem = add("Pause", #selector(togglePause), "p")
         _ = add("Restart Animation", #selector(regrow), "r")
         lowPowerItem = add("Pause in Low Power Mode", #selector(toggleLowPower))
+        coveredItem = add("Pause When Covered", #selector(toggleCovered))
         updatePauseItems()
         menu.addItem(.separator())
         loginItem = add("Start at Login", #selector(toggleLogin))
@@ -1640,6 +1717,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updatePlayback()
     }
 
+    @objc private func toggleCovered() {
+        pauseWhenCovered.toggle()
+        UserDefaults.standard.set(pauseWhenCovered, forKey: "pauseWhenCovered")
+        updatePlayback()
+    }
+
     @objc private func toggleAutoUpdate() {
         updater.isAutomatic.toggle()
         autoUpdateItem.state = updater.isAutomatic ? .on : .off
@@ -1652,7 +1735,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func regrow() {
-        views.forEach { $0.restart(still: isPaused) }
+        for window in windows {
+            (window.contentView as? WallpaperView)?.restart(still: isStill(window))
+        }
     }
 
     @objc private func pickWallpaper(_ sender: NSMenuItem) {
@@ -1663,7 +1748,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = item === sender ? .on : .off
         }
         for (w, item) in optionMenus { item.isEnabled = w == picked }
-        views.forEach { $0.show(picked, option: picked.savedOption, still: isPaused) }
+        for window in windows {
+            (window.contentView as? WallpaperView)?.show(picked, option: picked.savedOption,
+                                                        still: isStill(window))
+        }
     }
 
     @objc private func pickOption(_ sender: NSMenuItem) {
@@ -1673,8 +1761,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for item in sender.menu?.items ?? [] {
             item.state = item === sender ? .on : .off
         }
-        for view in views where view.wallpaper == target {
-            view.apply(option: sender.title, animated: !isPaused)
+        for window in windows {
+            guard let view = window.contentView as? WallpaperView, view.wallpaper == target else { continue }
+            view.apply(option: sender.title, animated: !isStill(window))
         }
     }
 

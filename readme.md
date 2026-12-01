@@ -66,13 +66,14 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Restarts the current wallpaper's animation |
 | Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |
+| Pause When Covered | Pauses each display when a single fullscreen or maximized window covers its usable area. Off by default. |
 | Update Automatically | Installs new releases and restarts the app. On by default. |
 | Check for Updates... | Checks now and asks before installing |
 | Version | Shows the installed version |
 | Start at Login | Opens the app when you log in. Install it in Applications first. |
 | Quit Ascii World | Closes the app and reveals your normal wallpaper |
 
-Only the active wallpaper's options menu is enabled. Your wallpaper, each wallpaper's option and the Low Power Mode toggle are saved.
+Only the active wallpaper's options menu is enabled. Your wallpaper, each wallpaper's option and the pause settings are saved.
 
 ## Updates
 
@@ -94,7 +95,7 @@ The download is checked against the SHA-256 that GitHub reports. The app is not 
 
 The app draws a borderless window on each display, behind the desktop icons. Clicks pass through it. It does not change your macOS wallpaper setting or the lock screen.
 
-The animation runs at 12 fps and skips redrawing windows that macOS reports as hidden. The timer stops while paused. The background is a separate layer that changes only with the sky, and Bloom and Black Hole precompute their fixed geometry.
+The animation runs at 12 fps and skips redrawing windows that macOS reports as hidden. With **Pause When Covered** enabled, the app checks once a second for an opaque window covering a display's usable area and pauses that display until it is uncovered. This is a geometry-based estimate; overlapping smaller windows and translucent content may not be detected accurately. The animation timer stops when all displays are covered or the app is paused. The background is a separate layer that changes only with the sky, and Bloom and Black Hole precompute their fixed geometry.
 
 ## Troubleshooting
 

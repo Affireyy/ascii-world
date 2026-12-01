@@ -8,7 +8,7 @@ Repository: https://github.com/affireyy/ascii-world (public, default branch `mai
 
 - Read this file, then the code you are changing. If they disagree, the code is right: fix this file too.
 - AppKit is not available on Linux, so the app can only be compiled and run on macOS.
-- There are no automated tests. A syntax check or code review is not a successful build. Say exactly what you did and did not verify.
+- A syntax check or code review is not a successful build. Say exactly what you did and did not verify.
 - Do not publish a release, push, or change repo settings unless the owner asks. A release reaches installed apps automatically.
 
 ## Files
@@ -20,10 +20,11 @@ Repository: https://github.com/affireyy/ascii-world (public, default branch `mai
 | `VERSION` | The one place the version number is set, for example `1.2.0` |
 | `build.sh` | Compiles, makes the icon and app bundle, signs it and creates the DMG |
 | `release.sh` | Builds and publishes a GitHub release |
+| `tests/` | Focused macOS checks for coverage detection and playback timers |
 | `icon.png` | 1024 x 1024 source for the app icon |
 | `readme.md` | User documentation |
 | `agent.md` | This guide |
-| `.gitignore` | Excludes `.DS_Store`, `*.dmg` and `*.app/` |
+| `.gitignore` | Excludes `.DS_Store`, `*.dmg`, `*.app/` and the local `test-os/` experiment |
 
 ## Build and run
 
@@ -32,6 +33,7 @@ Needs macOS with Apple's Command Line Tools (`xcode-select --install`).
 ```bash
 bash build.sh              # build the DMG and open it
 NO_OPEN=1 bash build.sh    # build without opening it
+bash tests/test-coverage.sh # run coverage and playback checks on macOS
 ```
 
 `build.sh` compiles `main.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
@@ -51,14 +53,15 @@ AppDelegate
  |         |- BackdropView   CAGradientLayer, changes only with the sky
  |         |- GlyphView      transparent, draws the characters
  |         \- Canvas         the simulation: Garden, Bloom, BlackHole, PetalDrift or Rainstorm
- |- Timer at 12 fps (exists only while not paused)
+ |- Timer at 12 fps (exists only while a display can animate)
+ |- Optional 1 s coverage timer
  |- NSStatusItem menu
  \- Updater
 ```
 
 ### One frame
 
-1. `AppDelegate.tick` skips windows whose `occlusionState` is not visible.
+1. `AppDelegate.tick` skips covered displays and windows whose `occlusionState` is not visible.
 2. `WallpaperView.tick(dt)` calls `canvas.step(dt)`.
 3. `updateBackdrop` changes the gradient only if the shown sky changed.
 4. `GlyphView.draw` groups non-empty cells by color and makes one `CTFontDrawGlyphs` call per color.
@@ -124,16 +127,19 @@ Settings are in `UserDefaults`.
 | `blackHoleColor` | String | Black Hole color set |
 | `petalColor` | String | Petal color set |
 | `pauseInLowPower` | Bool | Off by default |
+| `pauseWhenCovered` | Bool | Off by default; pauses each display covered by one fullscreen or maximized window |
 | `autoUpdate` | Bool | On when not set |
 | `resumePaused` | Bool | One-time flag that keeps a manual pause across an update restart |
 
-Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. All four options submenus are built from `Wallpaper.options`, and only the active one is enabled. The wallpaper handler matches items by title.
+Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. All five options submenus are built from `Wallpaper.options`, and only the active one is enabled. The wallpaper handler matches items by title.
 
 **Start at Login** uses `SMAppService.mainApp`. Its state is re-read each time the menu opens.
 
 ## Pausing
 
-`isPaused` is a manual pause or (`pauseInLowPower` and macOS Low Power Mode). Call `updatePlayback()` after changing either. It removes or creates the timer and updates the menu. It also runs on `NSProcessInfoPowerStateDidChange`.
+`isPaused` is a manual pause or (`pauseInLowPower` and macOS Low Power Mode). Call `updatePlayback()` after changing either or `pauseWhenCovered`. It manages the timers and updates the menu. It also runs on `NSProcessInfoPowerStateDidChange`.
+
+When `pauseWhenCovered` is enabled and playback is otherwise active, a one-second timer checks on-screen normal-layer windows against each display's usable area. Only a single near-opaque window covering the area counts. Covered displays stop stepping; when all are covered, the 12 fps timer stops until a display becomes uncovered. This is a geometry heuristic, not a guarantee of opaque content or combined-window coverage.
 
 A paused view must still show a full picture. When a scene is built or restarted while paused, `warmUp` runs 28 steps of 0.5 s. Every `step` must cope with `dt` of 0 and 0.5.
 
@@ -194,10 +200,12 @@ Raise `VERSION`, commit, push, then run `bash release.sh`. It requires a clean t
 ## Manual test checklist
 
 - [ ] `bash build.sh` finishes without errors
-- [ ] All four wallpapers animate, and the Garden gradient shows behind the text
+- [ ] All five wallpapers animate, and the Garden gradient shows behind the text
 - [ ] Each options submenu changes its wallpaper, and choices survive a relaunch
 - [ ] Pause and Resume work, and switching wallpaper while paused shows a full scene
 - [ ] Low Power Mode pauses and resumes the app when the toggle is on
+- [ ] With Pause When Covered on, fullscreen and maximized windows pause their display and uncovering resumes it; other displays keep animating
+- [ ] Pause When Covered survives relaunch and works with manual pause and Low Power Mode
 - [ ] Multiple displays, and connecting or removing one, work
 - [ ] Start at Login works from Applications, including after an update
 - [ ] An older installed version updates to a newer release and relaunches
