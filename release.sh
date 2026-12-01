@@ -7,6 +7,19 @@ cd "$(dirname "$0")"
 REPO="affireyy/ascii-world"
 VERSION="$(tr -d '[:space:]' < VERSION)"
 fail() { echo "Error: $1" >&2; exit 1; }
+MODE="${1:-}"
+[[ $# -le 1 && ( -z "$MODE" || "$MODE" == "--prerelease" ) ]] ||
+  fail "Usage: bash release.sh [--prerelease]"
+if [[ "$MODE" == "--prerelease" ]]; then
+  [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*-beta\.[1-9][0-9]*$ ]] ||
+    fail "Prerelease VERSION must look like 1.2.0-beta.1."
+  [[ "$(git branch --show-current)" == "prerelease" ]] ||
+    fail "Publish prereleases from the prerelease branch."
+else
+  [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || fail "Stable VERSION must be numeric."
+  [[ "$(git branch --show-current)" == "main" ]] ||
+    fail "Publish stable releases from the main branch."
+fi
 
 command -v gh >/dev/null || fail "GitHub CLI is missing. Run: brew install gh"
 gh auth status >/dev/null 2>&1 || fail "Not signed in. Run: gh auth login"
@@ -26,10 +39,14 @@ trap 'rm -rf "$TMP"' EXIT
 # The updater looks for exactly this file name.
 cp "Ascii World.dmg" "$TMP/AsciiWorld.dmg"
 
+RELEASE_FLAGS=(--latest)
+if [[ "$MODE" == "--prerelease" ]]; then
+  RELEASE_FLAGS=(--prerelease --latest=false)
+fi
 gh release create "$VERSION" "$TMP/AsciiWorld.dmg" \
   --repo "$REPO" \
   --target "$(git rev-parse HEAD)" \
   --title "Ascii World $VERSION" \
   --generate-notes \
-  --latest
+  "${RELEASE_FLAGS[@]}"
 echo "Released $VERSION"

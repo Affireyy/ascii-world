@@ -5,6 +5,7 @@ import CryptoKit
 final class Updater {
     private static let latestURL = URL(
         string: "https://api.github.com/repos/affireyy/ascii-world/releases/latest")!
+    private static let listURL = "https://api.github.com/repos/affireyy/ascii-world/releases?per_page=100&page="
     private static let releasesPage = URL(
         string: "https://github.com/affireyy/ascii-world/releases")!
     private static let assetName = "AsciiWorld.dmg"
@@ -18,9 +19,54 @@ final class Updater {
         }
         let tag_name: String
         let assets: [Asset]
+        let draft: Bool
+        let prerelease: Bool
 
         var version: String {
             tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name
+        }
+    }
+
+    private struct Version: Comparable {
+        let numbers: [Int]
+        let beta: Int?
+
+        init?(_ string: String) {
+            let parts = string.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count <= 2 else { return nil }
+            let components = parts[0].split(separator: ".", omittingEmptySubsequences: false)
+            guard !components.isEmpty, components.allSatisfy({
+                !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber }
+            }) else { return nil }
+            let values = components.compactMap { Int($0) }
+            guard values.count == components.count else { return nil }
+            var betaNumber: Int?
+            if parts.count == 2 {
+                let suffix = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+                guard suffix.count == 2, suffix[0] == "beta", !suffix[1].isEmpty,
+                      suffix[1].allSatisfy({ $0.isASCII && $0.isNumber }),
+                      let number = Int(suffix[1]), number > 0 else { return nil }
+                betaNumber = number
+            }
+            numbers = values
+            beta = betaNumber
+        }
+
+        static func < (left: Version, right: Version) -> Bool {
+            for i in 0..<max(left.numbers.count, right.numbers.count) {
+                let a = i < left.numbers.count ? left.numbers[i] : 0
+                let b = i < right.numbers.count ? right.numbers[i] : 0
+                if a != b { return a < b }
+            }
+            switch (left.beta, right.beta) {
+            case let (a?, b?): return a < b
+            case (.some, nil): return true
+            default: return false
+            }
+        }
+
+        static func == (left: Version, right: Version) -> Bool {
+            !(left < right) && !(right < left)
         }
     }
 
@@ -30,7 +76,8 @@ final class Updater {
     }
 
     static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        Bundle.main.object(forInfoDictionaryKey: "AsciiWorldReleaseVersion") as? String ??
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
     // Called just before the app quits to restart into a new version.
@@ -38,12 +85,18 @@ final class Updater {
 
     // These are only touched on the main thread.
     private var busy = false
+    var isBusy: Bool { busy }
     private var failedVersions: Set<String> = []
     private var timer: Timer?
 
     var isAutomatic: Bool {
         get { UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "autoUpdate") }
+    }
+
+    var includePrereleases: Bool {
+        get { UserDefaults.standard.bool(forKey: "includePrereleases") }
+        set { UserDefaults.standard.set(newValue, forKey: "includePrereleases") }
     }
 
     func start() {
@@ -67,8 +120,15 @@ final class Updater {
             return
         }
         busy = true
+        let includePrereleases = self.includePrereleases
+        fetchReleases(page: 1, collected: [], includePrereleases: includePrereleases,
+                      userInitiated: userInitiated)
+    }
 
-        var request = URLRequest(url: Updater.latestURL,
+    private func fetchReleases(page: Int, collected: [Release], includePrereleases: Bool,
+                               userInitiated: Bool) {
+        let url = includePrereleases ? URL(string: Updater.listURL + String(page))! : Updater.latestURL
+        var request = URLRequest(url: url,
                                  cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: 30)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -78,14 +138,33 @@ final class Updater {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 do {
+                    guard self.includePrereleases == includePrereleases else {
+                        throw Failure("The update channel changed during the check. Please check again.")
+                    }
                     if let error = error { throw error }
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if status == 404 { throw Failure("No published release was found on GitHub.") }
                     guard status == 200, let data = data else {
                         throw Failure("GitHub answered with status \(status). Try again later.")
                     }
-                    let release = try JSONDecoder().decode(Release.self, from: data)
-                    self.handle(release, userInitiated: userInitiated)
+                    if includePrereleases {
+                        let releases = try JSONDecoder().decode([Release].self, from: data)
+                        let all = collected + releases
+                        if releases.count == 100 {
+                            self.fetchReleases(page: page + 1, collected: all,
+                                               includePrereleases: true, userInitiated: userInitiated)
+                        } else if let release = self.newestRelease(all, includePrereleases: true) {
+                            self.handle(release, userInitiated: userInitiated)
+                        } else {
+                            throw Failure("No compatible published release was found on GitHub.")
+                        }
+                    } else {
+                        let release = try JSONDecoder().decode(Release.self, from: data)
+                        guard self.newestRelease([release], includePrereleases: false) != nil else {
+                            throw Failure("The latest release has an invalid version or release status.")
+                        }
+                        self.handle(release, userInitiated: userInitiated)
+                    }
                 } catch {
                     self.finish(error, userInitiated: userInitiated)
                 }
@@ -93,18 +172,33 @@ final class Updater {
         }.resume()
     }
 
+    private func newestRelease(_ releases: [Release], includePrereleases: Bool) -> Release? {
+        var newest: (release: Release, version: Version)?
+        for release in releases where !release.draft && (includePrereleases || !release.prerelease) {
+            guard let version = Version(release.version),
+                  release.prerelease == (version.beta != nil) else {
+                NSLog("Ascii World update: ignoring incompatible release %@", release.tag_name)
+                continue
+            }
+            if newest == nil || newest!.version < version {
+                newest = (release, version)
+            }
+        }
+        return newest?.release
+    }
+
     private func handle(_ release: Release, userInitiated: Bool) {
-        guard let latest = numbers(release.version),
-              let current = numbers(Updater.currentVersion) else {
+        guard let latest = Version(release.version),
+              let current = Version(Updater.currentVersion) else {
             finish(Failure("Couldn't read the version number \"\(release.tag_name)\"."),
                    userInitiated: userInitiated)
             return
         }
-        guard isNewer(latest, than: current) else {
+        guard current < latest else {
             busy = false
             if userInitiated {
                 _ = ask("You're up to date",
-                        "Ascii World \(Updater.currentVersion) is the newest version.", ["OK"])
+                        "No newer version is available on the selected update channel.", ["OK"])
             }
             return
         }
@@ -134,22 +228,6 @@ final class Updater {
             failedVersions.insert(release.version)
             finish(error, userInitiated: userInitiated)
         }
-    }
-
-    // "1.10.0" becomes [1, 10, 0]. Anything else is rejected.
-    private func numbers(_ version: String) -> [Int]? {
-        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
-        let values = parts.compactMap { Int($0) }
-        return !values.isEmpty && values.count == parts.count ? values : nil
-    }
-
-    private func isNewer(_ a: [Int], than b: [Int]) -> Bool {
-        for i in 0..<max(a.count, b.count) {
-            let left = i < a.count ? a[i] : 0
-            let right = i < b.count ? b[i] : 0
-            if left != right { return left > right }
-        }
-        return false
     }
 
     private func checkCanReplaceApp() throws {
@@ -221,8 +299,12 @@ final class Updater {
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path])
         let info = NSDictionary(
             contentsOf: staged.appendingPathComponent("Contents/Info.plist"))
+        let appVersion = info?["AsciiWorldReleaseVersion"] as? String ??
+            info?["CFBundleShortVersionString"] as? String
+        let baseVersion = String(version.split(separator: "-", maxSplits: 1)[0])
         guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier,
-              info?["CFBundleShortVersionString"] as? String == version else {
+              appVersion == version,
+              info?["CFBundleShortVersionString"] as? String == baseVersion else {
             throw Failure("The downloaded app has the wrong identifier or version.")
         }
 

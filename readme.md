@@ -38,7 +38,7 @@ Rain streams diagonally under a shifting wind, with brighter, more frequent bran
 
 ### Japanese Landscape
 
-Tiered pagodas and sakura trees stand beneath a mountain, with drifting petals, clouds and a sky that follows the time of day.
+Lantern-lit pagodas, a distant village, sakura trees and a garden gate sit beneath a mountain, with drifting petals, clouds and a sky that follows the time of day.
 
 ![Animated Japanese Landscape wallpaper](previews/japanese-landscape.gif)
 
@@ -70,6 +70,7 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 | Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |
 | Pause When Covered | Pauses each display when a single fullscreen or maximized window covers its usable area. Off by default. |
 | Update Automatically | Installs new releases and restarts the app. On by default. |
+| Include Prerelease Updates | Opts in to test releases as well as stable releases. Off by default. |
 | Check for Updates... | Checks now and asks before installing |
 | Version | Shows the installed version |
 | Start at Login | Opens the app when you log in. Install it in Applications first. |
@@ -80,6 +81,10 @@ Your wallpaper, each wallpaper's option and the pause settings are saved.
 ## Updates
 
 Ascii World gets updates from this repo's [latest GitHub release](https://github.com/affireyy/ascii-world/releases). With **Update Automatically** on, it checks about 15 seconds after launch and then every 6 hours. It installs a newer version and restarts without asking. Background errors are silent. Use **Check for Updates...** to see them.
+
+With **Include Prerelease Updates** on, checks also consider published beta releases and install the newest compatible version. The automatic-update setting applies to both channels. Prereleases may be less reliable. Turning the option off does not downgrade an installed beta; it stays installed until a newer stable release is available. The option cannot be changed while an update is in progress.
+
+Versions released before this option exists cannot opt in automatically: install a build containing the option manually first, or wait for it in a stable release.
 
 Pushing a commit does not update installed apps. Only a published release does.
 
@@ -92,6 +97,12 @@ The download is checked against the SHA-256 that GitHub reports. The app is not 
 1. Raise the number in `VERSION`.
 2. Commit and push.
 3. Run `bash release.sh` (needs GitHub CLI, signed in).
+
+### Testing a prerelease
+
+Work on the `prerelease` branch. Set `VERSION` to a new version such as `1.4.2-beta.1`, commit and push that branch, then run `bash release.sh --prerelease`. Increase the beta number for each test release. Opted-in users receive it without changing GitHub's latest stable release.
+
+When ready, bring the tested changes into `main`, set `VERSION` to the corresponding final version (for example `1.4.2`), and publish normally. The final version sorts after its betas.
 
 ## How it works
 

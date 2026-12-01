@@ -42,6 +42,24 @@ func checkJapaneseLandscape() {
     view.checkLandscapeSky(.day)
     view.apply(option: Theme.night.rawValue, animated: false)
     view.checkLandscapeSky(.night)
+
+    JapaneseLandscape(cols: 150, rows: 50).checkForegroundDetails()
+}
+
+private extension JapaneseLandscape {
+    func checkForegroundDetails() {
+        let x = cols * 48 / 100 - 6
+        let ground = rows * 91 / 100
+        func cell(_ x: Int, _ y: Int) -> UInt8 { landscapeChars[y * cols + x] }
+        require(cell(x + 1, ground - 6) == UInt8(ascii: "\\") &&
+                cell(x + 11, ground - 6) == UInt8(ascii: "/"),
+                "The foreground gate must have a recognizable roof")
+        require(cell(x + 6, ground - 2) == 32 && landscapeMask[(ground - 2) * cols + x + 6],
+                "The gate must obscure the house behind its open interior")
+        let bridge = cols * 76 / 100 - 7
+        require(cell(bridge + 2, ground + 1) == UInt8(ascii: "_"),
+                "The foreground bridge must be present on tall displays")
+    }
 }
 
 private extension WallpaperView {
@@ -54,7 +72,7 @@ private extension WallpaperView {
 private extension AppDelegate {
     func checkMenuSettings() {
         let defaults = UserDefaults.standard
-        let keys = ["wallpaper"] + Wallpaper.allCases.map(\.defaultsKey)
+        let keys = ["wallpaper", "includePrereleases"] + Wallpaper.allCases.map(\.defaultsKey)
         let previous = keys.map { defaults.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, previous) {
@@ -68,6 +86,15 @@ private extension AppDelegate {
         }
 
         buildMenu()
+        defaults.removeObject(forKey: "includePrereleases")
+        require(!updater.includePrereleases, "Prereleases must be opt-in by default")
+        togglePrereleases()
+        require(updater.includePrereleases && prereleaseItem.state == .on,
+                "The menu must enable and persist prereleases")
+        require(Updater().includePrereleases, "The prerelease choice must survive a new updater")
+        togglePrereleases()
+        require(!updater.includePrereleases && prereleaseItem.state == .off,
+                "The menu must allow returning to the stable channel")
         for choice in Wallpaper.allCases {
             pickWallpaper(wallpaperItems[choice]!)
             let submenu = optionsItem.submenu!

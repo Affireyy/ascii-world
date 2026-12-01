@@ -35,6 +35,7 @@ Needs macOS with Apple's Command Line Tools (`xcode-select --install`).
 bash build.sh              # build the DMG and open it
 NO_OPEN=1 bash build.sh    # build without opening it
 bash tests/test-coverage.sh # run coverage, playback and menu checks on macOS
+bash tests/test-updater.sh  # check release selection and beta version ordering
 ```
 
 `build.sh` compiles `main.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
@@ -117,9 +118,9 @@ Drawing order matters: later calls overwrite earlier ones. To erase a cell, writ
 - `StormColor` provides the rain and bolt colors.
 
 ### Japanese Landscape
-- A mountain, tiered pagodas and sakura trees form a layered scene; petals drift, clouds move and stars twinkle.
+- A mountain, distant village, tiered pagodas, sakura trees and foreground garden form a layered scene; petals drift, clouds move and stars twinkle.
 - `Theme` controls the sky independently of Garden, including the clock-following default.
-- Static landscape characters and building occlusion are prepared once per grid size.
+- Static landscape characters and building and gate occlusion are prepared once per grid size; smaller grids omit the extra foreground details.
 
 ## Menu and saved settings
 
@@ -137,6 +138,7 @@ Settings are in `UserDefaults`.
 | `pauseInLowPower` | Bool | Off by default |
 | `pauseWhenCovered` | Bool | Off by default; pauses each display covered by one fullscreen or maximized window |
 | `autoUpdate` | Bool | On when not set |
+| `includePrereleases` | Bool | Off by default; opt in to beta releases as well as stable releases |
 | `resumePaused` | Bool | One-time flag that keeps a manual pause across an update restart |
 
 Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. The single **Wallpaper Options** submenu is rebuilt from the selected `Wallpaper.options`. The wallpaper handler matches items by title.
@@ -156,11 +158,11 @@ A paused view must still show a full picture. When a scene is built or restarted
 ### Flow in `Updater`
 
 1. Runs 15 s after launch and every 6 hours if `autoUpdate` is on, when that setting is turned on, or from the menu.
-2. Reads `releases/latest` from the GitHub API without a token. Drafts and prereleases are not returned.
-3. Compares the tag (optional leading `v`) with `CFBundleShortVersionString`, number by number. Only newer versions install.
+2. Reads `releases/latest` from GitHub by default. When prereleases are enabled, reads every page of the public releases list and selects the newest compatible non-draft stable or beta release.
+3. Compares numeric dotted versions and `-beta.N` tags (optional leading `v`); a final version sorts after its betas. Only newer versions install. An installed beta is not downgraded when the option is turned off.
 4. Checks that the app is not on a disk image or translocated and that its folder is writable.
 5. Downloads the asset named exactly `AsciiWorld.dmg` and requires its SHA-256 to match the asset's `digest`.
-6. Mounts it read-only, copies `Ascii World.app` to a staging folder, runs `codesign --verify`, and checks the bundle ID and version.
+6. Mounts it read-only, copies `Ascii World.app` to a staging folder, runs `codesign --verify`, and checks the bundle ID, numeric bundle version and full release version.
 7. Swaps the app with `replaceItemAt`, starts a shell that reopens it after exit, and quits.
 
 Automatic runs install without asking and fail silently (logged with `NSLog`). A version that failed is not retried automatically until the app restarts. Menu checks ask before installing and show errors.
@@ -173,11 +175,12 @@ Installed copies rely on all of the following. Changing one can strand them on a
 - Asset name `AsciiWorld.dmg`
 - App name inside the DMG: `Ascii World.app`
 - Bundle ID `local.asciiworld`
-- Numeric dotted tags that match `VERSION` exactly (a leading `v` is tolerated)
+- Stable releases have numeric dotted tags that match `VERSION` exactly (a leading `v` is tolerated); the numeric bundle version matches the stable tag.
+- Prerelease tags use `1.2.3-beta.1` format; `AsciiWorldReleaseVersion` stores the full version while `CFBundleShortVersionString` stays numeric. Older apps cannot discover betas; install an app with the opt-in manually or release it to the stable channel first.
 
 ### Publishing
 
-Raise `VERSION`, commit, push, then run `bash release.sh`. It requires a clean tree that matches GitHub and a tag that does not exist yet.
+For stable releases, raise `VERSION`, commit and push `main`, then run `bash release.sh`. For test releases, work on `prerelease`, use `1.2.3-beta.1` in `VERSION`, commit and push, then run `bash release.sh --prerelease`. Increment the beta number for each test. Merge tested changes into `main` and use the matching final numeric version when ready. Both modes require a clean tree matching the remote and a tag that does not already exist. Beta releases are marked prerelease and never latest.
 
 ### Security
 

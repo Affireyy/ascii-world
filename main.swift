@@ -1299,11 +1299,13 @@ final class JapaneseLandscape: Canvas {
     private func prepareLandscape() {
         landscapeMask = Array(repeating: false, count: chars.count)
         drawMountains()
+        drawDistantVillage()
         drawGround()
         drawPagoda(center: cols * 32 / 100, ground: rows * 83 / 100, tall: false)
         drawPagoda(center: cols * 63 / 100, ground: rows * 87 / 100, tall: true)
         drawSakura(center: cols * 14 / 100, ground: rows * 92 / 100)
         drawSakura(center: cols * 87 / 100, ground: rows * 95 / 100)
+        drawForeground()
         for i in chars.indices where chars[i] != 32 { landscapeMask[i] = true }
         landscapeChars = chars
         landscapeColors = colors
@@ -1345,6 +1347,30 @@ final class JapaneseLandscape: Canvas {
             if distance < halfWidth / 4 && y + 1 < baseY {
                 put(x, y + 1, distance % 3 == 0 ? "'" : ".", 27)
             }
+            if distance > halfWidth / 4 && distance % 8 == 0 && y + 2 < baseY {
+                text(x - 1, y + 2, x < peakX ? "/'" : "'\\", firstInk)
+            }
+        }
+    }
+
+    private func drawDistantVillage() {
+        guard cols >= 70 && rows >= 24 else { return }
+        let ridge = rows * 77 / 100
+        for x in 0..<cols {
+            let y = ridge + Int((sin(Double(x) * 0.06) * 2).rounded())
+            put(x, y, x % 9 == 0 ? "^" : "~", firstInk + 6)
+            if x % 17 == 0 {
+                text(x - 2, y - 2, " /\\ ", firstInk + 6)
+                text(x - 2, y - 1, "/||\\", firstInk + 6)
+            }
+        }
+        let house = ["   /\\   ", " _/==\\_ ", "  |::|  ", "  |__|  "]
+        for center in [cols * 5 / 100, cols * 48 / 100, cols * 94 / 100] {
+            let base = rows * 88 / 100
+            for (row, line) in house.enumerated() {
+                text(center - 4, base - house.count + row, line,
+                     row == 2 ? 14 : firstInk + 1)
+            }
         }
     }
 
@@ -1383,7 +1409,7 @@ final class JapaneseLandscape: Canvas {
             put(center - half - 2, y + 1, "\\", firstInk + 1)
             put(center + half + 2, y + 1, "/", firstInk + 1)
             for x in (center - half - 1)...(center + half + 1) {
-                put(x, y + 1, "=", firstInk + 1)
+                put(x, y + 1, (x - center).isMultiple(of: 3) ? "+" : "=", firstInk + 1)
             }
             put(center - half + 1, y + 2, "|", firstInk + 3)
             put(center + half - 1, y + 2, "|", firstInk + 3)
@@ -1394,6 +1420,10 @@ final class JapaneseLandscape: Canvas {
             }
             put(center - half + 1, y + 3, "|", firstInk + 3)
             put(center + half - 1, y + 3, "|", firstInk + 3)
+            if cols >= 90 && floor < floors - 1 {
+                put(center - half - 1, y + 2, "o", 1)
+                put(center + half + 1, y + 2, "o", 1)
+            }
         }
         let half = initialHalfWidth + floors - 1
         let base = max(ground, rows * 91 / 100)
@@ -1437,6 +1467,44 @@ final class JapaneseLandscape: Canvas {
                         put(cx + dx, cy + dy, glyph, firstInk + 4 + hash % 2)
                     }
                 }
+            }
+        }
+    }
+
+    private func drawForeground() {
+        guard cols >= 90 && rows >= 26 else { return }
+        let ground = rows * 91 / 100
+        let gate = [
+            " \\=========/ ",
+            "  |-------|  ",
+            "  |  _|_  |  ",
+            "  |   |   |  ",
+            "  |       |  ",
+            "  |       |  "
+        ]
+        let x = cols * 48 / 100 - 6
+        for y in (ground - gate.count)..<ground {
+            for col in x..<(x + 13) {
+                chars[y * cols + col] = 32
+                landscapeMask[y * cols + col] = true
+            }
+        }
+        for (row, line) in gate.enumerated() {
+            text(x, ground - gate.count + row, line, firstInk + 3)
+        }
+        text(x + 5, ground - 3, "o", 14)
+
+        for x in stride(from: 4, to: cols - 3, by: 13) {
+            if rows >= 38 && abs(x - cols * 76 / 100) < 11 { continue }
+            let y = min(rows - 1, ground + 1 + (x / 13) % 2)
+            text(x, y, x % 2 == 0 ? "w^w" : "\\|/", firstInk + 6)
+            put(x + 1, y - 1, x % 3 == 0 ? "*" : ".", firstInk + 5)
+        }
+        if rows >= 38 {
+            let bridge = ["  _.-'---'-._  ", "_/|_|_|_|_|_|\\_", "  ~  ~   ~  ~  "]
+            for (row, line) in bridge.enumerated() {
+                text(cols * 76 / 100 - 7, min(rows - 3, ground + 1) + row, line,
+                     row == 2 ? 4 : firstInk + 2)
             }
         }
     }
@@ -1644,6 +1712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var optionsItem: NSMenuItem!
     private let updater = Updater()
     private var autoUpdateItem: NSMenuItem!
+    private var prereleaseItem: NSMenuItem!
     private var wallpaper = Wallpaper(
         rawValue: UserDefaults.standard.string(forKey: "wallpaper") ?? "") ?? .garden
     private let fps = 12.0
@@ -1831,6 +1900,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         autoUpdateItem = add("Update Automatically", #selector(toggleAutoUpdate))
         autoUpdateItem.state = updater.isAutomatic ? .on : .off
+        prereleaseItem = add("Include Prerelease Updates", #selector(togglePrereleases))
+        prereleaseItem.state = updater.includePrereleases ? .on : .off
         _ = add("Check for Updates...", #selector(checkForUpdates))
         let versionItem = NSMenuItem(title: "Version \(Updater.currentVersion)",
                                      action: nil, keyEquivalent: "")
@@ -1844,6 +1915,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // The setting can also be changed in System Settings, so re-read it each time.
     func menuNeedsUpdate(_ menu: NSMenu) {
         updateLoginItem()
+        prereleaseItem.isEnabled = !updater.isBusy
+        prereleaseItem.state = updater.includePrereleases ? .on : .off
     }
 
     private func updateLoginItem() {
@@ -1918,6 +1991,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoUpdateItem.state = updater.isAutomatic ? .on : .off
         // Turning it on checks right away.
         updater.check(userInitiated: false)
+    }
+
+    @objc private func togglePrereleases() {
+        guard !updater.isBusy else {
+            showAlert("Update in progress", "Wait for the current update check to finish.")
+            return
+        }
+        updater.includePrereleases.toggle()
+        prereleaseItem.state = updater.includePrereleases ? .on : .off
     }
 
     @objc private func checkForUpdates() {

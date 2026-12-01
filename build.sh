@@ -5,10 +5,11 @@ cd "$(dirname "$0")"
 
 NAME="Ascii World"
 VERSION="$(tr -d '[:space:]' < VERSION)"
-if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-  echo "VERSION must look like 1.2.0" >&2
+if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*(-beta\.[1-9][0-9]*)?$ ]]; then
+  echo "VERSION must look like 1.2.0 or 1.2.0-beta.1" >&2
   exit 1
 fi
+BASE_VERSION="${VERSION%%-beta.*}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/dmg/$NAME.app"
@@ -38,8 +39,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleDisplayName</key><string>Ascii World</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$VERSION</string>
-<key>CFBundleVersion</key><string>$VERSION</string>
+<key>CFBundleShortVersionString</key><string>$BASE_VERSION</string>
+<key>CFBundleVersion</key><string>$BASE_VERSION</string>
+<key>AsciiWorldReleaseVersion</key><string>$VERSION</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
