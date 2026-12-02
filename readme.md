@@ -69,9 +69,10 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 
 Choose **Open Ascii World...** for the optional wallpaper browser. Use the arrows
 to browse, then **Apply** to change your wallpaper. The settings icon opens the
-settings panel. Previews are recordings of the default settings, not live views
-of your current settings; the entire recording scales to fit when the window is
-resized. Use the close button in the upper-right corner to close the browser.
+settings panel. Previews are separate live scenes using your saved wallpaper
+settings and the display's desktop dimensions; details won't exactly match the
+running desktop. The browser keeps that display's aspect ratio when resized.
+Use the close button in the upper-right corner to close the browser.
 In Settings, choose which wallpapers appear in the menu
 bar; all remain available in the browser, even if none are shown in the menu.
 
@@ -93,7 +94,7 @@ bar; all remain available in the browser, even if none are shown in the menu.
 Your wallpaper, each wallpaper's option and the pause settings are saved.
 
 To build without the gallery and restore all wallpapers to the menu bar, run
-`GUI=0 bash build.sh`. This omits the separate control panel and preview assets;
+`GUI=0 bash build.sh`. This omits the separate control panel;
 the existing menu and wallpaper settings still work.
 
 ## Updates

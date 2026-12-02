@@ -126,16 +126,29 @@ private extension AppDelegate {
         defaults.removeObject(forKey: "hiddenMenuWallpapers")
         buildMenu()
         #if CONTROL_PANEL
-        for size in [CGSize(width: 1060, height: 720), CGSize(width: 1600, height: 560),
-                     CGSize(width: 780, height: 1000)] {
-            let fitted = fittedPreviewSize(in: size)
-            require(fitted.width <= size.width && fitted.height <= size.height,
-                    "Preview must fit without cropping")
-            require(abs(fitted.width / fitted.height - 16.0 / 9.0) < 0.0001,
-                    "Preview must retain its recorded aspect ratio")
-            require(abs(fitted.width - size.width) < 0.0001 || abs(fitted.height - size.height) < 0.0001,
-                    "Preview must use the available window space")
+        let desktopSize = CGSize(width: 1470, height: 956)
+        let previewView = PreviewSceneView(wallpaper: .garden, desktopSize: desktopSize, topInset: 38)
+        for width in [735.0, 1000.0] {
+            previewView.frame = CGRect(x: 0, y: 0, width: width,
+                                       height: width * desktopSize.height / desktopSize.width)
+            previewView.layout()
+            require(abs(previewView.scene.bounds.width - desktopSize.width) < 0.001 &&
+                    abs(previewView.scene.bounds.height - desktopSize.height) < 0.001 &&
+                    previewView.scene.frame.size == previewView.bounds.size,
+                    "Preview must scale the full desktop scene to the browser")
         }
+        require(previewView.scene.canvas.cols > 150 && previewView.scene.canvas.rows > 50,
+                "Preview must use desktop-sized scene detail")
+        previewView.update(wallpaper: .starrySky, playing: false)
+        require(previewView.scene.wallpaper == .starrySky, "Preview must change scenes when browsing")
+        defaults.set(Theme.day.rawValue, forKey: Wallpaper.japaneseLandscape.defaultsKey)
+        previewView.update(wallpaper: .japaneseLandscape, playing: false)
+        require((previewView.scene.canvas as? JapaneseLandscape)?.mode == .day,
+                "Preview must use the saved wallpaper option")
+        defaults.set(Theme.night.rawValue, forKey: Wallpaper.japaneseLandscape.defaultsKey)
+        previewView.update(wallpaper: .japaneseLandscape, playing: false)
+        require((previewView.scene.canvas as? JapaneseLandscape)?.mode == .night,
+                "Preview must refresh when the saved option changes")
         guard let panel = controlPanel else { fatalError("Control panel must be installed") }
         let initiallySelected = wallpaper
         panel.preview = .garden

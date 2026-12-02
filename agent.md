@@ -41,7 +41,7 @@ bash tests/test-updater.sh  # check release selection and beta version ordering
 
 `build.sh` compiles `main.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
 
-The default build also compiles `control-panel.swift` with `CONTROL_PANEL` and bundles the GIF previews. `GUI=0 bash build.sh` omits the optional panel and restores all wallpapers in the menu; the small integration hooks in `main.swift` are conditionally compiled.
+The default build also compiles `control-panel.swift` with `CONTROL_PANEL`. `GUI=0 bash build.sh` omits the optional panel and restores all wallpapers in the menu; the small integration hooks in `main.swift` are conditionally compiled.
 
 **Add every new Swift file to the `swiftc` line in `build.sh`.** Only `main.swift` may contain top-level statements.
 
@@ -154,7 +154,7 @@ Enum raw values are both menu titles and saved values. Renaming one resets that 
 
 When prereleases are enabled, the menu displays process CPU and physical memory footprint. CPU samples use one-core percentages and are refreshed only while the menu is open.
 
-The optional panel dispatches the existing menu actions rather than maintaining separate wallpaper or settings state. Its previews are bundled default-setting recordings, not live scenes.
+The optional panel dispatches the existing menu actions rather than maintaining separate wallpaper or settings state. Its live previews use the display's desktop dimensions and saved options, and pause when the window is not active. The browser maintains that display's aspect ratio while resizing.
 
 **Start at Login** uses `SMAppService.mainApp`. Its state is re-read each time the menu opens.
 

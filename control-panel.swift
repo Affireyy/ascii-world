@@ -75,7 +75,14 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
         if window == nil {
             preview = selected
             showingSettings = false
-            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 596.25),
+            guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+                NSLog("Ascii World: unable to open browser without a display")
+                return
+            }
+            let desktopSize = screen.frame.size
+            let topInset = max(0, screen.frame.maxY - screen.visibleFrame.maxY)
+            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060,
+                                                     height: 1060 * desktopSize.height / desktopSize.width),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
             panel.title = "Ascii World"
@@ -87,10 +94,12 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
             panel.isMovableByWindowBackground = true
             panel.backgroundColor = .black
             panel.appearance = NSAppearance(named: .darkAqua)
-            panel.minSize = NSSize(width: 780, height: 560)
+            panel.contentAspectRatio = desktopSize
+            panel.contentMinSize = NSSize(width: 780, height: 780 * desktopSize.height / desktopSize.width)
             panel.isReleasedWhenClosed = false
             panel.delegate = self
-            panel.contentView = NSHostingView(rootView: ControlPanel(bridge: self))
+            panel.contentView = NSHostingView(rootView: ControlPanel(bridge: self, desktopSize: desktopSize,
+                                                                     topInset: topInset))
             panel.center()
             window = panel
         }
@@ -122,6 +131,8 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
 
 private struct ControlPanel: View {
     @ObservedObject var bridge: ControlPanelBridge
+    let desktopSize: CGSize
+    let topInset: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -129,10 +140,8 @@ private struct ControlPanel: View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 Color.black
-                let previewSize = fittedPreviewSize(in: geometry.size)
-                PreviewImage(resource: previewResource(bridge.preview),
-                             playing: bridge.windowActive)
-                    .frame(width: previewSize.width, height: previewSize.height)
+                PreviewScene(wallpaper: bridge.preview, desktopSize: desktopSize,
+                             topInset: topInset, playing: bridge.windowActive)
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .id(bridge.preview.rawValue)
                     .transition(.opacity)
@@ -190,7 +199,6 @@ private struct ControlPanel: View {
             .clipped()
         }
         .ignoresSafeArea()
-        .frame(minWidth: 780, minHeight: 560)
         .preferredColorScheme(.dark)
         .onReceive(refresh) { _ in
             guard bridge.windowActive else { return }
@@ -231,9 +239,9 @@ private struct ControlPanel: View {
                     withAnimation(motion) { bridge.applyPreview() }
                 } label: {
                     Text(bridge.preview == bridge.selected ? "Applied" : "Apply")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white.opacity(bridge.preview == bridge.selected ? 0.7 : 1))
-                        .frame(width: 108, height: 46)
+                        .frame(width: 90, height: 38)
                         .background(.white.opacity(bridge.preview == bridge.selected ? 0.05 : 0.18), in: Capsule())
                 }
                 .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == "apply"))
@@ -241,7 +249,7 @@ private struct ControlPanel: View {
                 .disabled(bridge.preview == bridge.selected)
                 arrow("chevron.right", label: "Next wallpaper", direction: 1)
             }
-            .padding(6)
+            .padding(5)
             .modifier(GlassSurface(shape: Capsule()))
         }
         .frame(maxWidth: .infinity)
@@ -252,9 +260,9 @@ private struct ControlPanel: View {
             withAnimation(motion) { bridge.advancePreview(direction) }
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
+                .frame(width: 38, height: 38)
         }
         .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == symbol))
         .onHover { setHover(symbol, $0) }
@@ -316,7 +324,7 @@ private struct ControlPanel: View {
                         Text("Version \(Updater.currentVersion)").font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 }
-                Text("Previews are default-setting recordings and may not loop seamlessly.")
+                Text("Previews use the saved wallpaper settings.")
                     .font(.caption).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -372,23 +380,6 @@ private struct ControlPanel: View {
     }
 }
 
-func fittedPreviewSize(in size: CGSize) -> CGSize {
-    let width = min(size.width, size.height * 16 / 9)
-    return CGSize(width: width, height: width * 9 / 16)
-}
-
-private func previewResource(_ wallpaper: Wallpaper) -> String {
-    switch wallpaper {
-    case .garden: return "garden"
-    case .bloom: return "bloom"
-    case .blackHole: return "black-hole"
-    case .petalDrift: return "petal-drift"
-    case .rainstorm: return "rainstorm"
-    case .japaneseLandscape: return "japanese-landscape"
-    case .starrySky: return "starry-sky"
-    }
-}
-
 private struct GlassSurface<S: Shape>: ViewModifier {
     let shape: S
 
@@ -417,29 +408,73 @@ private struct QuietButtonStyle: ButtonStyle {
     }
 }
 
-private final class PreviewImageView: NSImageView {
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+final class PreviewSceneView: NSView {
+    let scene: WallpaperView
+    private let desktopSize: CGSize
+    private var option: String
+    private var timer: Timer?
+
+    init(wallpaper: Wallpaper, desktopSize: CGSize, topInset: CGFloat) {
+        self.desktopSize = desktopSize
+        option = wallpaper.savedOption
+        scene = WallpaperView(frame: NSRect(origin: .zero, size: desktopSize), topInset: topInset,
+                              wallpaper: wallpaper, option: option, still: true)
+        super.init(frame: .zero)
+        addSubview(scene)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit { stop() }
+
+    override func layout() {
+        super.layout()
+        scene.frame = bounds
+        scene.setBoundsSize(desktopSize)
+    }
+
+    func update(wallpaper: Wallpaper, playing: Bool) {
+        let currentOption = wallpaper.savedOption
+        if scene.wallpaper != wallpaper {
+            option = currentOption
+            scene.show(wallpaper, option: option, still: true)
+        } else if option != currentOption {
+            option = currentOption
+            scene.apply(option: option, animated: false)
+        }
+        if playing && timer == nil {
+            let timer = Timer(timeInterval: 1 / 12, repeats: true) { [weak self] _ in
+                self?.scene.tick(1 / 12)
+            }
+            timer.tolerance = 0.01
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        } else if !playing {
+            stop()
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
     }
 }
 
-private struct PreviewImage: NSViewRepresentable {
-    let resource: String
+private struct PreviewScene: NSViewRepresentable {
+    let wallpaper: Wallpaper
+    let desktopSize: CGSize
+    let topInset: CGFloat
     let playing: Bool
 
-    func makeNSView(context: Context) -> PreviewImageView {
-        let view = PreviewImageView()
-        view.imageScaling = .scaleProportionallyUpOrDown
-        if let url = Bundle.main.url(forResource: resource, withExtension: "gif"),
-           let image = NSImage(contentsOf: url) {
-            view.image = image
-        } else {
-            NSLog("Ascii World: missing wallpaper preview %@", resource)
-        }
-        return view
+    func makeNSView(context: Context) -> PreviewSceneView {
+        PreviewSceneView(wallpaper: wallpaper, desktopSize: desktopSize, topInset: topInset)
     }
 
-    func updateNSView(_ view: PreviewImageView, context: Context) {
-        view.animates = playing && view.window?.isKeyWindow == true
+    func updateNSView(_ view: PreviewSceneView, context: Context) {
+        view.update(wallpaper: wallpaper, playing: playing)
+    }
+
+    static func dismantleNSView(_ view: PreviewSceneView, coordinator: ()) {
+        view.stop()
     }
 }
