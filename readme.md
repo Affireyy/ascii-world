@@ -44,7 +44,7 @@ A lantern-lit, tiered building is framed by two sakura trees and a garden, with 
 
 ### Starry Sky
 
-A twinkling starfield with a distant Milky Way, shooting stars and occasional meteor showers. Choose from six star color palettes.
+A twinkling starfield with a distant Milky Way, shooting stars and occasional meteor showers. Choose Classic, Ice Blue, Golden, Aurora, Rose or Confetti in **Wallpaper Options**.
 
 ![Animated Starry Sky wallpaper](previews/starry-sky.gif)
 
@@ -92,7 +92,7 @@ With **Include Prerelease Updates** on, checks also consider published beta rele
 
 With prereleases enabled, the menu shows the app's CPU usage and physical memory footprint. CPU is averaged over one second while the menu is open; 100% means one fully used CPU core, so it can exceed 100%.
 
-Versions released before this option exists cannot opt in automatically: install a build containing the option manually first, or wait for it in a stable release.
+The prerelease option is available in stable versions 1.4.2 and later. Older versions must update to a newer stable release before opting in.
 
 Pushing a commit does not update installed apps. Only a published release does.
 
@@ -114,7 +114,7 @@ When ready, bring the tested changes into `main`, set `VERSION` to the correspon
 
 ## How it works
 
-The app draws a borderless window on each display, behind the desktop icons. Clicks pass through it. It does not change your macOS wallpaper setting or the lock screen.
+The app draws a borderless window on each display, behind the desktop icons. Clicks pass through it. It does not change your macOS wallpaper setting or the lock screen. Wallpaper windows use sRGB to reduce graphics memory use while retaining full display resolution.
 
 The animation runs at 12 fps and skips redrawing windows that macOS reports as hidden. With **Pause When Covered** enabled, the app checks once a second for an opaque window covering a display's usable area and pauses that display until it is uncovered. This is a geometry-based estimate; overlapping smaller windows and translucent content may not be detected accurately. The animation timer stops when all displays are covered or the app is paused. The background is a separate layer that changes only with the sky, and Bloom and Black Hole precompute their fixed geometry.
 
