@@ -48,6 +48,10 @@ A twinkling starfield with a distant Milky Way, shooting stars and occasional me
 
 ![Animated Starry Sky wallpaper](previews/starry-sky.gif)
 
+### Planets
+
+Mercury, Venus, Earth, Mars, Jupiter, Saturn (with rings), Uranus and Neptune each have a slowly spinning shaded globe. Choose Natural, Vivid or Monochrome in **Wallpaper Options** (Saturn has its own palettes).
+
 ## Requirements
 
 - macOS 13 or later
@@ -78,7 +82,7 @@ bar; all remain available in the browser, even if none are shown in the menu.
 
 | Menu item | What it does |
 |---|---|
-| Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky | Switches wallpaper |
+| Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky / Mercury / Venus / Earth / Mars / Jupiter / Saturn / Uranus / Neptune | Switches wallpaper |
 | Wallpaper Options | Shows settings for the selected wallpaper, including skies and color palettes |
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Restarts the current wallpaper's animation |

@@ -61,6 +61,14 @@ enum Wallpaper: String, CaseIterable {
     case rainstorm = "Rainstorm"
     case japaneseLandscape = "Japanese Landscape"
     case starrySky = "Starry Sky"
+    case mercury = "Mercury"
+    case venus = "Venus"
+    case earth = "Earth"
+    case mars = "Mars"
+    case jupiter = "Jupiter"
+    case saturn = "Saturn"
+    case uranus = "Uranus"
+    case neptune = "Neptune"
 
     func makeScene(cols: Int, rows: Int, aspect: Double) -> Canvas {
         switch self {
@@ -71,6 +79,14 @@ enum Wallpaper: String, CaseIterable {
         case .rainstorm: return Rainstorm(cols: cols, rows: rows)
         case .japaneseLandscape: return JapaneseLandscape(cols: cols, rows: rows)
         case .starrySky: return StarrySky(cols: cols, rows: rows)
+        case .mercury: return Planet(cols: cols, rows: rows, aspect: aspect, body: .mercury)
+        case .venus: return Planet(cols: cols, rows: rows, aspect: aspect, body: .venus)
+        case .earth: return Planet(cols: cols, rows: rows, aspect: aspect, body: .earth)
+        case .mars: return Planet(cols: cols, rows: rows, aspect: aspect, body: .mars)
+        case .jupiter: return Planet(cols: cols, rows: rows, aspect: aspect, body: .jupiter)
+        case .saturn: return Saturn(cols: cols, rows: rows, aspect: aspect)
+        case .uranus: return Planet(cols: cols, rows: rows, aspect: aspect, body: .uranus)
+        case .neptune: return Planet(cols: cols, rows: rows, aspect: aspect, body: .neptune)
         }
     }
 
@@ -84,6 +100,8 @@ enum Wallpaper: String, CaseIterable {
         case .rainstorm: return StormColor.allCases.map { $0.rawValue }
         case .japaneseLandscape: return Theme.allCases.map { $0.rawValue }
         case .starrySky: return StarColor.allCases.map { $0.rawValue }
+        case .saturn: return SaturnColor.allCases.map { $0.rawValue }
+        case .mercury, .venus, .earth, .mars, .jupiter, .uranus, .neptune: return PlanetLook.allCases.map { $0.rawValue }
         }
     }
 
@@ -96,6 +114,8 @@ enum Wallpaper: String, CaseIterable {
         case .rainstorm: return "stormColor"
         case .japaneseLandscape: return "landscapeSky"
         case .starrySky: return "starColor"
+        case .saturn: return "saturnColor"
+        case .mercury, .venus, .earth, .mars, .jupiter, .uranus, .neptune: return "\(rawValue.lowercased())Look"
         }
     }
 
@@ -1936,6 +1956,537 @@ final class StarrySky: Canvas {
             }
         }
         meteors.removeAll { $0.x < -25 || $0.x > Double(cols) + 25 || $0.y > Double(rows) + 4 }
+    }
+}
+
+// MARK: - Planets
+
+enum PlanetLook: String, CaseIterable {
+    case natural = "Natural"
+    case vivid = "Vivid"
+    case mono = "Monochrome"
+
+    // Re-colors a hex value for this look.
+    func tweak(_ hex: Int) -> Int {
+        guard self != .natural else { return hex }
+        let r = Double((hex >> 16) & 0xFF), g = Double((hex >> 8) & 0xFF), b = Double(hex & 0xFF)
+        let l = 0.3 * r + 0.59 * g + 0.11 * b
+        let k = self == .vivid ? 1.5 : 0.0
+        func c(_ v: Double) -> Int { Int(max(0, min(255, l + (v - l) * k))) }
+        return c(r) << 16 | c(g) << 8 | c(b)
+    }
+}
+
+enum PlanetBody: String, CaseIterable {
+    case mercury = "Mercury"
+    case venus = "Venus"
+    case earth = "Earth"
+    case mars = "Mars"
+    case jupiter = "Jupiter"
+    case uranus = "Uranus"
+    case neptune = "Neptune"
+
+    // Four materials of four shades each, dark to light.
+    var materials: [[Int]] {
+        switch self {
+        case .mercury: return [[0x2A2A2E, 0x55545A, 0x8A8890, 0xC4C2C8]]
+        case .venus: return [[0x4A2E0C, 0x8A5A1C, 0xD09A3A, 0xF7DC8A]]
+        case .earth: return [[0x08224A, 0x0F3F85, 0x1F6FC4, 0x6FB5F0], [0x1F4D2B, 0x3B7D3A, 0x7FA04A, 0xC2B26B], [0x6A7585, 0xA9B4C4, 0xDDE5EE, 0xFFFFFF], [0x8FA6B8, 0xC8DAE8, 0xEAF3FA, 0xFFFFFF]]
+        case .mars: return [[0x2B0E06, 0x6A2A14, 0xB5502A, 0xE08A5A], [0x1A0A05, 0x3F1A0E, 0x7A3419, 0xA85A34], [0x8C8C94, 0xC8C8D0, 0xE8E8F0, 0xFFFFFF]]
+        case .jupiter: return [[0x6B5A44, 0xA8906C, 0xD8C39B, 0xF6EAD0], [0x3A2418, 0x6B4228, 0x9A6238, 0xC48A55], [0x5A3418, 0x9A5E2C, 0xCE8B48, 0xEDB571], [0x4A140C, 0x8C2A18, 0xC4452A, 0xE8795A]]
+        case .uranus: return [[0x2B5560, 0x4E8F9C, 0x86C9D2, 0xD3F4F6]]
+        case .neptune: return [[0x0A1650, 0x1C3A9E, 0x3A68E0, 0x8FB4FF], [0x6A7FB0, 0xA9BCE8, 0xDDE8FF, 0xFFFFFF], [0x050B2E, 0x0B1A66, 0x16308F, 0x2A4DC0]]
+        }
+    }
+
+    var halo: Int {
+        switch self {
+        case .mercury: return -1
+        case .venus: return 0xFFD27A
+        case .earth: return 0x5BA8FF
+        case .mars: return 0xE08A5A
+        case .jupiter: return -1
+        case .uranus: return 0x9FE8F0
+        case .neptune: return 0x4A7BFF
+        }
+    }
+
+    // Three shades for rings, if the planet has any.
+    var ring: [Int] {
+        switch self {
+        case .mercury: return []
+        case .venus: return []
+        case .earth: return []
+        case .mars: return []
+        case .jupiter: return []
+        case .uranus: return [0x5A7F88, 0x8FB8C0, 0xD0F0F4]
+        case .neptune: return []
+        }
+    }
+
+    // Ring segments: inner radius, outer radius, density (in planet radii).
+    var ringBands: [(Double, Double, Double)] {
+        switch self {
+        case .mercury: return []
+        case .venus: return []
+        case .earth: return []
+        case .mars: return []
+        case .jupiter: return []
+        case .uranus: return [(1.5, 1.7, 0.6), (1.8, 2.0, 0.8), (2.1, 2.3, 1.0)]
+        case .neptune: return []
+        }
+    }
+
+    // Orbit radius in planet radii, speed, start angle, glyph.
+    var moons: [(orbit: Double, speed: Double, phase: Double, glyph: Character)] {
+        switch self {
+        case .mercury: return []
+        case .venus: return []
+        case .earth: return [(2.5, 0.35, 0.5, "o")]
+        case .mars: return [(1.8, 1.6, 0.0, "."), (2.5, 0.9, 2.0, "o")]
+        case .jupiter: return [(1.45, 2.0, 0.3, "o"), (1.7, 1.3, 1.8, "o"), (1.95, 0.8, 3.6, "O"), (2.25, 0.45, 5.0, "o")]
+        case .uranus: return [(2.5, 0.5, 1.0, "o"), (2.8, 0.3, 4.0, "o")]
+        case .neptune: return [(2.6, -0.5, 2.0, "o")]
+        }
+    }
+
+    // Tilt of the spin axis on screen.
+    var tilt: Double {
+        switch self {
+        case .mercury: return -0.25
+        case .venus: return -0.1
+        case .earth: return -0.41
+        case .mars: return -0.44
+        case .jupiter: return -0.05
+        case .uranus: return -1.3
+        case .neptune: return -0.5
+        }
+    }
+
+    // Radians per second.
+    var spin: Double {
+        switch self {
+        case .mercury: return 0.05
+        case .venus: return -0.04
+        case .earth: return 0.12
+        case .mars: return 0.11
+        case .jupiter: return 0.2
+        case .uranus: return -0.08
+        case .neptune: return 0.1
+        }
+    }
+
+    // Planet radius as a fraction of the screen.
+    var size: Double {
+        switch self {
+        case .mercury: return 0.26
+        case .venus: return 0.32
+        case .earth: return 0.32
+        case .mars: return 0.28
+        case .jupiter: return 0.38
+        case .uranus: return 0.2
+        case .neptune: return 0.27
+        }
+    }
+}
+final class Planet: Canvas {
+    // Everything that depends only on the grid is worked out once in plant().
+    private struct Cell {
+        let index: Int
+        let d: Double          // distance from the planet's center, in planet radii
+        let light: Double      // fixed sunlight on the disk
+        let limb: Double       // darker toward the edge
+        let lat: Double
+        let lon: Double        // longitude before the planet's spin is added
+        let ringT: Double      // radius in the ring plane (0 = no ring here)
+        let ringDensity: Double
+        let ang: Double
+        let front: Bool        // true where rings pass in front of the planet
+        let halo: Double       // atmosphere glow just outside the disk
+    }
+
+    private struct Star {
+        let x: Int
+        let y: Int
+        let speed: Double
+        let phase: Double
+        let color: Int
+    }
+
+    private let body: PlanetBody
+    private let aspect: Double
+    private let base = palette.count        // 16 surface inks, then halo, then 3 ring inks
+    private let squash = 0.28
+    private var look = PlanetLook.natural
+    private var radius = 1.0
+    private var centerX = 0.0
+    private var centerY = 0.0
+    private var cells: [Cell] = []
+    private var stars: [Star] = []
+    private var time = 0.0
+
+    private let ramp: [Character] = [":", ":", "+", "+", "*", "*", "#", "%", "@"]
+    private let ringRamp: [Character] = [".", "-", "-", "=", "=", "=", "~", "~"]
+
+    init(cols: Int, rows: Int, aspect: Double, body: PlanetBody) {
+        self.body = body
+        self.aspect = aspect
+        super.init(cols: cols, rows: rows)
+        inks.append(contentsOf: [CGColor](repeating: rgb(0), count: 20))
+        apply(option: PlanetLook.natural.rawValue, animated: false)
+        plant()
+    }
+
+    override func apply(option: String, animated: Bool) {
+        look = PlanetLook(rawValue: option) ?? .natural
+        var hexes: [Int] = []
+        for m in 0..<4 { hexes += m < body.materials.count ? body.materials[m] : [0, 0, 0, 0] }
+        hexes.append(max(0, body.halo))
+        hexes += body.ring.count == 3 ? body.ring : [0, 0, 0]
+        for (i, hex) in hexes.enumerated() { inks[base + i] = rgb(look.tweak(hex)) }
+    }
+
+    private func noise(_ x: Int, _ y: Int, _ salt: Int = 0) -> Int {
+        var n = x &* 374761393 &+ y &* 668265263 &+ salt &* 1442695041
+        n = (n ^ (n >> 13)) &* 1274126177
+        return (n ^ (n >> 16)) & 0x7fffffff
+    }
+
+    private func ringDensity(_ t: Double) -> Double {
+        var d = 0.0
+        for band in body.ringBands where t >= band.0 && t < band.1 { d = max(d, band.2) }
+        return d * (0.78 + 0.22 * sin(t * 53))
+    }
+
+    override func plant() {
+        let w = Double(cols), h = Double(rows)
+        centerX = (w - 1) / 2
+        centerY = (h - 1) / 2
+        radius = min(w, h * aspect) * body.size
+        let ct = cos(body.tilt), st = sin(body.tilt)
+        let inc = 0.28, ci = cos(inc), si = sin(inc)
+        let len = (0.45 * 0.45 + 0.40 * 0.40 + 0.80 * 0.80).squareRoot()
+        let lx = -0.45 / len, ly = -0.40 / len, lz = 0.80 / len
+
+        cells = []
+        for row in 0..<rows {
+            for col in 0..<cols {
+                let x = Double(col) - centerX, y = (Double(row) - centerY) * aspect
+                let u = x * ct + y * st, v = y * ct - x * st
+                let rv = v / squash
+                let d = (x * x + y * y).squareRoot() / radius
+                let t = (u * u + rv * rv).squareRoot() / radius
+                let dens = ringDensity(t)
+                if d > 1.08 && dens <= 0 { continue }
+                var light = 0.0, limb = 1.0, lat = 0.0, lon = 0.0, halo = 0.0
+                if d <= 1 {
+                    let nx = x / radius, ny = y / radius, nz = max(0, 1 - d * d).squareRoot()
+                    light = max(0, nx * lx + ny * ly + nz * lz)
+                    limb = 0.65 + 0.35 * nz
+                    let un = nx * ct + ny * st, vn = ny * ct - nx * st
+                    let v2 = vn * ci - nz * si, z2 = vn * si + nz * ci
+                    lat = asin(max(-1, min(1, -v2)))
+                    lon = atan2(un, z2)
+                } else if d < 1.08 && body.halo >= 0 {
+                    let lit = max(0, (x * lx + y * ly) / (radius * d) + 0.25)
+                    halo = (1 - (d - 1) / 0.08) * lit
+                }
+                cells.append(Cell(index: row * cols + col, d: d, light: light, limb: limb, lat: lat, lon: lon,
+                                  ringT: dens > 0 ? t : 0, ringDensity: dens, ang: atan2(rv, u),
+                                  front: v > 0, halo: halo))
+            }
+        }
+
+        stars = (0..<max(10, cols * rows / 55)).map { _ in
+            Star(x: Int.random(in: 0..<cols), y: Int.random(in: 1..<rows),
+                 speed: Double.random(in: 0.5...2), phase: Double.random(in: 0..<6.28),
+                 color: Int.random(in: 0..<8) == 0 ? [4, 2, 26][Int.random(in: 0..<3)] : -1)
+        }
+    }
+
+    // MARK: surfaces
+
+    // A smooth pattern that repeats around the planet. Whole-number longitude
+    // multiples keep it seamless.
+    private func wave(_ lat: Double, _ lon: Double, _ s: Double) -> Double {
+        (sin(lon * 2 + s) * cos(lat * 2.5 + s * 0.7) + 0.8 * sin(lon * 3 - s * 1.3) * sin(lat * 3.5 + s)
+            + 0.6 * sin(lon * 5 + s * 0.5) * cos(lat * 4.5 - s) + 0.5 * sin(lon * 7 + s) * sin(lat * 6 + 2 * s)) / 1.6
+    }
+
+    private func wrapAngle(_ a: Double) -> Double { atan2(sin(a), cos(a)) }
+
+    // Which material is here, and how bright its texture is (0...1).
+    private func surface(_ lat: Double, _ lon: Double) -> (m: Int, v: Double) {
+        switch body {
+        case .mercury:
+            let c = sin(lon * 9) * sin(lat * 11 + 1)
+            if c > 0.8 { return (0, 0.9) }
+            if c < -0.8 { return (0, 0.12) }
+            return (0, 0.5 + 0.3 * wave(lat, lon, 1))
+        case .venus:
+            let s = sin(lat * 7 + 1.6 * sin(lon * 2 + lat * 4 - time * 0.25))
+            return (0, 0.62 + 0.3 * s + 0.1 * wave(lat, lon, 2))
+        case .earth:
+            if abs(lat) > 1.2 { return (3, 1) }
+            let cloud = wave(lat, lon + time * 0.05, 7)
+            if cloud > 0.5 { return (2, 0.85 + 0.3 * (cloud - 0.5)) }
+            if wave(lat, lon, 3) + 0.25 * sin(lat * 3) > 0.15 { return (1, 0.5 + 0.3 * wave(lat, lon, 9)) }
+            return (0, 0.3 + 0.1 * wave(lat, lon, 5))
+        case .mars:
+            if abs(lat) > 1.3 { return (2, 1) }
+            let w = wave(lat, lon, 11)
+            if w > 0.28 { return (1, 0.5 + 0.2 * w) }
+            return (0, 0.62 + 0.2 * wave(lat, lon, 13))
+        case .jupiter:
+            let dl = wrapAngle(lon - 1.0)
+            let e = (dl / 0.42) * (dl / 0.42) + ((lat + 0.38) / 0.16) * ((lat + 0.38) / 0.16)
+            if e < 1 { return (3, 0.6 + 0.4 * (1 - e)) }
+            let band = sin(lat * 13 + 0.6 * sin(lat * 37) + 0.25 * sin(lon * 3 + time * 0.4 + lat * 9))
+            return (band > 0.3 ? 0 : (band < -0.3 ? 1 : 2), 0.55 + 0.3 * band + 0.08 * wave(lat, lon, 15))
+        case .uranus:
+            return (0, 0.62 + 0.12 * sin(lat * 9 + 0.5 * sin(lon * 2 + time * 0.2)))
+        case .neptune:
+            let dl = wrapAngle(lon - 2.2)
+            let e = (dl / 0.5) * (dl / 0.5) + ((lat + 0.35) / 0.2) * ((lat + 0.35) / 0.2)
+            if e < 1 { return (2, 0.3) }
+            if wave(lat, lon, 17) > 0.6 { return (1, 0.9) }
+            return (0, 0.5 + 0.2 * sin(lat * 10 + 0.4 * sin(lon * 3)) + 0.1 * wave(lat, lon, 19))
+        }
+    }
+
+    // MARK: animation
+
+    override func step(_ dt: Double) {
+        time += dt
+        clear()
+        let spin = time * body.spin
+
+        for c in cells {
+            let x = c.index % cols, y = c.index / cols
+            if c.d <= 1 {
+                let s = surface(c.lat, c.lon + spin)
+                let v = min(1, (c.light * 0.82 + 0.14) * (0.45 + 0.65 * s.v) * c.limb)
+                put(x, y, ramp[min(8, Int(v * 9.5))], base + s.m * 4 + min(3, Int(v * 4.4)))
+            } else if c.halo > 0.15 {
+                put(x, y, c.halo > 0.6 ? ":" : ".", base + 16)
+            }
+            // Rings pass behind the planet on the far side, in front on the near side.
+            if c.ringT > 0 && (c.front || c.d > 1) {
+                let phase = c.ang * 3 + c.ringT * 7 - time * 0.9 / pow(c.ringT, 1.5)
+                let light = c.ringDensity * (0.75 + 0.25 * sin(phase))
+                if light > 0.12 {
+                    if light > 0.5 && noise(x, y, Int(time * 4)) % 160 == 0 {
+                        put(x, y, "*", 6)
+                    } else {
+                        put(x, y, ringRamp[min(7, Int(light * 8))], base + 17 + min(2, Int(light * 3.2)))
+                    }
+                }
+            }
+        }
+
+        for m in body.moons { drawMoon(orbit: m.orbit, angle: m.phase + time * m.speed * 0.16, glyph: m.glyph) }
+
+        // Stars only fill what the planet left empty.
+        for s in stars {
+            let g = sin(time * s.speed + s.phase)
+            guard g > -0.3, chars[s.y * cols + s.x] == 32 else { continue }
+            put(s.x, s.y, g > 0.85 ? "*" : (g > 0.3 ? "+" : "."), s.color >= 0 ? s.color : (g > 0.3 ? 12 : 13))
+        }
+    }
+
+    private func drawMoon(orbit: Double, angle: Double, glyph: Character) {
+        let ct = cos(body.tilt), st = sin(body.tilt)
+        let u = orbit * radius * cos(angle), v = orbit * radius * squash * sin(angle)
+        let x = u * ct - v * st, y = u * st + v * ct
+        if v < 0 && (x * x + y * y).squareRoot() < radius { return }    // behind the planet
+        put(Int((centerX + x).rounded()), Int((centerY + y / aspect).rounded()), glyph, 6)
+    }
+}
+
+// MARK: - Saturn
+
+enum SaturnColor: String, CaseIterable {
+    case classic = "Classic Gold"
+    case ice = "Ice Giant"
+    case rust = "Rust"
+    case violet = "Violet Haze"
+    case mono = "Monochrome"
+
+    // Seven colors for the planet, from the dark side to the brightest band.
+    var planet: [Int] {
+        switch self {
+        case .classic: return [0x2A1A0A, 0x5C3B14, 0x8F5F22, 0xC08A3A, 0xE0B25E, 0xF3D58F, 0xFFF0C8]
+        case .ice:     return [0x0B1F33, 0x16405F, 0x2A6A8F, 0x4C9CC0, 0x84CAE0, 0xBFE8F2, 0xF2FCFF]
+        case .rust:    return [0x2B0F08, 0x5A2112, 0x8D3A1E, 0xC25A2B, 0xE88646, 0xF7B87E, 0xFFE3C4]
+        case .violet:  return [0x1A0F2E, 0x3B1F63, 0x6636A0, 0x9558D6, 0xC48BF0, 0xE4BDFA, 0xFBEBFF]
+        case .mono:    return [0x1C1C1C, 0x3E3E3E, 0x666666, 0x929292, 0xBEBEBE, 0xE0E0E0, 0xFFFFFF]
+        }
+    }
+
+    // Five colors for the rings, from thin dust to bright ice.
+    var ring: [Int] {
+        switch self {
+        case .classic: return [0x5E4B33, 0x8C7556, 0xBFA57C, 0xE4CFA6, 0xFFF3DA]
+        case .ice:     return [0x3C5566, 0x5F8196, 0x93B6C8, 0xCBE2EC, 0xF4FBFF]
+        case .rust:    return [0x5A3A30, 0x8A5E4A, 0xBC8A6C, 0xE3BC9A, 0xFFE9D6]
+        case .violet:  return [0x4A3A66, 0x75609A, 0xA68DC8, 0xD3C0EC, 0xF6EEFF]
+        case .mono:    return [0x444444, 0x707070, 0x9C9C9C, 0xCCCCCC, 0xF5F5F5]
+        }
+    }
+}
+
+final class Saturn: Canvas {
+    // Everything that depends only on the grid is worked out once in plant().
+    private struct Cell {
+        let index: Int
+        let d: Double          // distance from the planet's center, in planet radii
+        let light: Double      // fixed sunlight on the planet
+        let band: Double       // latitude, curved a little so bands wrap the globe
+        let u: Double          // position along the rings
+        let ringT: Double      // radius in the ring plane, in planet radii (0 = no ring here)
+        let ringDensity: Double
+        let ang: Double
+        let front: Bool        // true where the rings pass in front of the planet
+    }
+
+    private struct Star {
+        let x: Int
+        let y: Int
+        let speed: Double
+        let phase: Double
+        let color: Int
+    }
+
+    private let aspect: Double
+    private let base = palette.count        // planet ramp base...base+6, rings base+7...base+11
+    private let tilt = -0.32
+    private let squash = 0.28
+    private var radius = 1.0
+    private var centerX = 0.0
+    private var centerY = 0.0
+    private var cells: [Cell] = []
+    private var stars: [Star] = []
+    private var time = 0.0
+
+    private let ramp: [Character] = [":", ":", "+", "+", "*", "*", "#", "%", "@"]
+    private let ringRamp: [Character] = [".", "-", "-", "=", "=", "=", "~", "~"]
+
+    init(cols: Int, rows: Int, aspect: Double) {
+        self.aspect = aspect
+        super.init(cols: cols, rows: rows)
+        inks.append(contentsOf: [CGColor](repeating: rgb(0), count: 12))
+        apply(option: SaturnColor.classic.rawValue, animated: false)
+        plant()
+    }
+
+    override func apply(option: String, animated: Bool) {
+        let c = SaturnColor(rawValue: option) ?? .classic
+        for (i, hex) in (c.planet + c.ring).enumerated() { inks[base + i] = rgb(hex) }
+    }
+
+    private func noise(_ x: Int, _ y: Int, _ salt: Int = 0) -> Int {
+        var n = x &* 374761393 &+ y &* 668265263 &+ salt &* 1442695041
+        n = (n ^ (n >> 13)) &* 1274126177
+        return (n ^ (n >> 16)) & 0x7fffffff
+    }
+
+    // Density of the rings at radius t: C ring, bright B ring, Cassini gap, A ring, Encke gap.
+    private func density(_ t: Double) -> Double {
+        let d: Double
+        switch t {
+        case ..<1.25: d = 0
+        case ..<1.4:  d = 0.3
+        case ..<1.7:  d = 1.0
+        case ..<1.76: d = 0
+        case ..<1.93: d = 0.7
+        case ..<1.96: d = 0.1
+        case ..<2.05: d = 0.7
+        default:      d = 0
+        }
+        return d * (0.78 + 0.22 * sin(t * 53))
+    }
+
+    override func plant() {
+        let w = Double(cols), h = Double(rows)
+        centerX = (w - 1) / 2
+        centerY = (h - 1) / 2
+        radius = min(w, h * aspect) * 0.26
+        let ct = cos(tilt), st = sin(tilt)
+        let len = (0.45 * 0.45 + 0.40 * 0.40 + 0.80 * 0.80).squareRoot()
+        let lx = -0.45 / len, ly = -0.40 / len, lz = 0.80 / len
+
+        cells = []
+        for row in 0..<rows {
+            for col in 0..<cols {
+                let x = Double(col) - centerX, y = (Double(row) - centerY) * aspect
+                let u = x * ct + y * st, v = y * ct - x * st
+                let rv = v / squash
+                let d = (x * x + y * y).squareRoot() / radius
+                let t = (u * u + rv * rv).squareRoot() / radius
+                let dens = density(t)
+                if d > 1 && dens <= 0 { continue }
+                var light = 0.0
+                if d <= 1 {
+                    let nz = max(0, 1 - d * d).squareRoot()
+                    light = max(0, x / radius * lx + y / radius * ly + nz * lz)
+                }
+                cells.append(Cell(index: row * cols + col, d: d, light: light,
+                                  band: v / radius + 0.15 * (u / radius) * (u / radius), u: u / radius,
+                                  ringT: dens > 0 ? t : 0, ringDensity: dens, ang: atan2(rv, u), front: v > 0))
+            }
+        }
+
+        stars = (0..<max(10, cols * rows / 55)).map { _ in
+            Star(x: Int.random(in: 0..<cols), y: Int.random(in: 1..<rows),
+                 speed: Double.random(in: 0.5...2), phase: Double.random(in: 0..<6.28),
+                 color: Int.random(in: 0..<8) == 0 ? [4, 2, 26][Int.random(in: 0..<3)] : -1)
+        }
+    }
+
+    override func step(_ dt: Double) {
+        time += dt
+        clear()
+
+        for c in cells {
+            if c.d <= 1 {
+                // Banded gas with slow clouds, lit from the upper left.
+                let band = 0.5 + 0.5 * sin(c.band * 10 + 0.5 * sin(c.band * 27) + c.u * 0.3 + time * 0.12)
+                let limb = 0.6 + 0.4 * max(0, 1 - c.d * c.d).squareRoot()
+                let b = (c.light * (0.65 + 0.35 * band) * 0.7 + 0.3) * limb
+                put(c.index % cols, c.index / cols, ramp[min(8, Int(b * 9))], base + min(6, Int(b * 7.4)))
+            }
+            // Rings pass behind the planet on the far side, in front on the near side.
+            if c.ringT > 0 && (c.front || c.d > 1) {
+                let phase = c.ang * 3 + c.ringT * 7 - time * 0.9 / pow(c.ringT, 1.5)
+                let light = c.ringDensity * (0.5 + 0.25 + 0.25 * sin(phase))
+                if light > 0.12 {
+                    let x = c.index % cols, y = c.index / cols
+                    if light > 0.5 && noise(x, y, Int(time * 4)) % 160 == 0 {
+                        put(x, y, "*", 6)
+                    } else {
+                        put(x, y, ringRamp[min(7, Int(light * 8))], base + 7 + min(4, Int(light * 5.2)))
+                    }
+                }
+            }
+        }
+
+        drawMoon(orbit: 3.0, angle: time * 0.16, glyph: "O")
+        drawMoon(orbit: 3.6, angle: 2.0 - time * 0.1, glyph: "o")
+
+        // Stars only fill what the planet and rings left empty.
+        for s in stars {
+            let g = sin(time * s.speed + s.phase)
+            guard g > -0.3, chars[s.y * cols + s.x] == 32 else { continue }
+            put(s.x, s.y, g > 0.85 ? "*" : (g > 0.3 ? "+" : "."), s.color >= 0 ? s.color : (g > 0.3 ? 12 : 13))
+        }
+    }
+
+    private func drawMoon(orbit: Double, angle: Double, glyph: Character) {
+        let ct = cos(tilt), st = sin(tilt)
+        let u = orbit * radius * cos(angle), v = orbit * radius * squash * sin(angle)
+        let x = u * ct - v * st, y = u * st + v * ct
+        if v < 0 && (x * x + y * y).squareRoot() < radius { return }    // hidden behind Saturn
+        put(Int((centerX + x).rounded()), Int((centerY + y / aspect).rounded()), glyph, 6)
     }
 }
 

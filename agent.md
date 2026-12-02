@@ -57,7 +57,7 @@ AppDelegate
  |    \- WallpaperView
  |         |- BackdropView   CAGradientLayer, changes only with the sky
  |         |- GlyphView      transparent, draws the characters
- |         \- Canvas         the simulation: Garden, Bloom, BlackHole, PetalDrift, Rainstorm, JapaneseLandscape or StarrySky
+ |         \- Canvas         the simulation: Garden, Bloom, BlackHole, PetalDrift, Rainstorm, JapaneseLandscape, StarrySky, Planet or Saturn
  |- Timer at 12 fps (exists only while a display can animate)
  |- Optional 1 s coverage timer
  |- NSStatusItem menu
@@ -129,6 +129,9 @@ Drawing order matters: later calls overwrite earlier ones. To erase a cell, writ
 - Twinkling stars and shooting stars animate over a cached Milky Way; occasional meteor showers share a direction.
 - `StarColor` selects the star and meteor palette, and `plant()` restarts the animation.
 
+### Planets
+- `Planet` draws Mercury, Venus, Earth, Mars, Jupiter, Uranus and Neptune from a `PlanetBody`; `PlanetLook` re-colors it. `Saturn` is a separate scene with `SaturnColor` palettes.
+
 ## Menu and saved settings
 
 Settings are in `UserDefaults`.
@@ -143,6 +146,8 @@ Settings are in `UserDefaults`.
 | `stormColor` | String | Rainstorm color set |
 | `landscapeSky` | String | Japanese Landscape sky |
 | `starColor` | String | Starry Sky color set |
+| `saturnColor` | String | Saturn palette |
+| `mercuryLook`, `venusLook`, `earthLook`, `marsLook`, `jupiterLook`, `uranusLook`, `neptuneLook` | String | Planet look |
 | `hiddenMenuWallpapers` | String array | Wallpapers hidden from the menu when the optional panel is included |
 | `pauseInLowPower` | Bool | Off by default |
 | `pauseWhenCovered` | Bool | Off by default; pauses each display covered by one fullscreen or maximized window |
