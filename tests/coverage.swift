@@ -109,7 +109,7 @@ private extension WallpaperView {
 private extension AppDelegate {
     func checkMenuSettings() {
         let defaults = UserDefaults.standard
-        let keys = ["wallpaper", "includePrereleases"] + Wallpaper.allCases.map(\.defaultsKey)
+        let keys = ["wallpaper", "includePrereleases", "hiddenMenuWallpapers"] + Wallpaper.allCases.map(\.defaultsKey)
         let previous = keys.map { defaults.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, previous) {
@@ -123,7 +123,26 @@ private extension AppDelegate {
         }
 
         defaults.removeObject(forKey: "includePrereleases")
+        defaults.removeObject(forKey: "hiddenMenuWallpapers")
         buildMenu()
+        #if CONTROL_PANEL
+        guard let panel = controlPanel else { fatalError("Control panel must be installed") }
+        for choice in Wallpaper.allCases { panel.setVisible(choice, false) }
+        require(wallpaperItems.values.allSatisfy(\.isHidden), "All menu wallpapers can be hidden")
+        panel.perform(wallpaperItems[.starrySky])
+        require(wallpaper == .starrySky && panel.selected == .starrySky,
+                "The gallery must select wallpapers hidden from the menu")
+        panel.setVisible(.garden, true)
+        require(wallpaperItems[.garden]?.isHidden == false && wallpaperItems[.bloom]?.isHidden == true,
+                "Menu visibility must update individual wallpapers")
+        require(defaults.stringArray(forKey: "hiddenMenuWallpapers")?.contains(Wallpaper.bloom.rawValue) == true,
+                "Hidden wallpapers must be persisted")
+        require(panel.options.map(\.title) == Wallpaper.starrySky.options,
+                "The panel must follow the selected wallpaper options")
+        panel.perform(panel.options.last)
+        require(Wallpaper.starrySky.savedOption == Wallpaper.starrySky.options.last,
+                "Panel options must use the existing menu action")
+        #endif
         require(!updater.includePrereleases, "Prereleases must be opt-in by default")
         require(cpuUsageItem.isHidden && memoryUsageItem.isHidden,
                 "Usage must be hidden when prereleases are disabled")

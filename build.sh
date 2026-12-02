@@ -16,8 +16,17 @@ APP="$WORK/dmg/$NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK/AppIcon.iconset"
 
 echo "Compiling (Apple silicon and Intel)..."
+GUI="${GUI:-1}"
+[[ "$GUI" == "0" || "$GUI" == "1" ]] || { echo "GUI must be 0 or 1" >&2; exit 1; }
+if [[ "$GUI" == "1" ]]; then
+  cp previews/*.gif "$APP/Contents/Resources/"
+fi
 for ARCH in arm64 x86_64; do
-  swiftc -O -target "$ARCH-apple-macos13.0" main.swift updater.swift -o "$WORK/AsciiWorld-$ARCH"
+  if [[ "$GUI" == "1" ]]; then
+    swiftc -O -target "$ARCH-apple-macos13.0" -D CONTROL_PANEL main.swift control-panel.swift updater.swift -o "$WORK/AsciiWorld-$ARCH"
+  else
+    swiftc -O -target "$ARCH-apple-macos13.0" main.swift updater.swift -o "$WORK/AsciiWorld-$ARCH"
+  fi
 done
 lipo -create "$WORK/AsciiWorld-arm64" "$WORK/AsciiWorld-x86_64" \
   -output "$APP/Contents/MacOS/AsciiWorld"

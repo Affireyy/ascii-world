@@ -67,6 +67,12 @@ The app is ad-hoc signed and not notarized. If you share the DMG with another Ma
 
 Ascii World has no Dock icon. Use **✿** in the menu bar.
 
+Choose **Open Ascii World...** for the optional wallpaper gallery and settings window.
+Hover over a preview to animate it, and click a wallpaper to apply it. Previews are
+recordings of the default settings, not live views of your current settings.
+In Settings, choose which wallpapers appear in the menu bar; all remain available
+in the gallery, even if none are shown in the menu.
+
 | Menu item | What it does |
 |---|---|
 | Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky | Switches wallpaper |
@@ -83,6 +89,10 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 | Quit Ascii World | Closes the app and reveals your normal wallpaper |
 
 Your wallpaper, each wallpaper's option and the pause settings are saved.
+
+To build without the gallery and restore all wallpapers to the menu bar, run
+`GUI=0 bash build.sh`. This omits the separate control panel and preview assets;
+the existing menu and wallpaper settings still work.
 
 ## Updates
 

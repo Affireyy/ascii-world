@@ -2140,6 +2140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var loginItem: NSMenuItem!
     private var windows: [NSWindow] = []
     private var statusItem: NSStatusItem!
+    #if CONTROL_PANEL
+    private var controlPanel: ControlPanelBridge?
+    #endif
     private var timer: Timer?
     private var coverageTimer: Timer?
     private var coveredWindows: Set<Int> = []
@@ -2365,6 +2368,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(versionItem)
         menu.addItem(.separator())
         _ = add("Quit Ascii World", #selector(quit), "q")
+        #if CONTROL_PANEL
+        controlPanel = ControlPanelBridge(menu: menu, wallpaperItems: wallpaperItems)
+        #endif
         statusItem.menu = menu
     }
 

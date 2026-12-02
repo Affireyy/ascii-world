@@ -16,6 +16,7 @@ Repository: https://github.com/affireyy/ascii-world (public, default branch `mai
 | File | Purpose |
 |---|---|
 | `main.swift` | Wallpapers, rendering, menu and app lifecycle. Holds the only top-level code. |
+| `control-panel.swift` | Optional native wallpaper gallery and settings window |
 | `updater.swift` | `Updater`: checks, verifies and installs GitHub releases |
 | `VERSION` | The one place the version number is set, for example `1.2.0` |
 | `build.sh` | Compiles, makes the icon and app bundle, signs it and creates the DMG |
@@ -39,6 +40,8 @@ bash tests/test-updater.sh  # check release selection and beta version ordering
 ```
 
 `build.sh` compiles `main.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
+
+The default build also compiles `control-panel.swift` with `CONTROL_PANEL` and bundles the GIF previews. `GUI=0 bash build.sh` omits the optional panel and restores all wallpapers in the menu; the small integration hooks in `main.swift` are conditionally compiled.
 
 **Add every new Swift file to the `swiftc` line in `build.sh`.** Only `main.swift` may contain top-level statements.
 
@@ -140,6 +143,7 @@ Settings are in `UserDefaults`.
 | `stormColor` | String | Rainstorm color set |
 | `landscapeSky` | String | Japanese Landscape sky |
 | `starColor` | String | Starry Sky color set |
+| `hiddenMenuWallpapers` | String array | Wallpapers hidden from the menu when the optional panel is included |
 | `pauseInLowPower` | Bool | Off by default |
 | `pauseWhenCovered` | Bool | Off by default; pauses each display covered by one fullscreen or maximized window |
 | `autoUpdate` | Bool | On when not set |
@@ -149,6 +153,8 @@ Settings are in `UserDefaults`.
 Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. The single **Wallpaper Options** submenu is rebuilt from the selected `Wallpaper.options`. The wallpaper handler matches items by title.
 
 When prereleases are enabled, the menu displays process CPU and physical memory footprint. CPU samples use one-core percentages and are refreshed only while the menu is open.
+
+The optional panel dispatches the existing menu actions rather than maintaining separate wallpaper or settings state. Its previews are bundled default-setting recordings, not live scenes.
 
 **Start at Login** uses `SMAppService.mainApp`. Its state is re-read each time the menu opens.
 
@@ -220,6 +226,7 @@ For stable releases, raise `VERSION`, commit and push `main`, then run `bash rel
 - [ ] `bash build.sh` finishes without errors
 - [ ] All seven wallpapers animate, and the Garden and Japanese Landscape gradients show behind the text
 - [ ] Wallpaper Options changes with the selected wallpaper, and choices survive a relaunch
+- [ ] The optional gallery previews animate on hover, selections and settings match the menu, and menu visibility survives relaunch
 - [ ] Pause and Resume work, and switching wallpaper while paused shows a full scene
 - [ ] Low Power Mode pauses and resumes the app when the toggle is on
 - [ ] With Pause When Covered on, fullscreen and maximized windows pause their display and uncovering resumes it; other displays keep animating
