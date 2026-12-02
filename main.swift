@@ -3,6 +3,7 @@ import AppKit
 import CoreText
 import QuartzCore
 import ServiceManagement
+import Darwin
 
 // MARK: - Colors
 
@@ -1897,6 +1898,31 @@ private func coversScreen(_ info: [String: Any], visible: CGRect, ownPID: pid_t)
     return rect.insetBy(dx: -2, dy: -2).contains(visible)
 }
 
+private struct ProcessUsage {
+    let cpuNanoseconds: UInt64
+    let footprint: UInt64
+    let uptime: TimeInterval
+
+    static func read() -> ProcessUsage? {
+        var info = rusage_info_v2()
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(getpid(), RUSAGE_INFO_V2, $0)
+            }
+        }
+        guard result == 0 else { return nil }
+        return ProcessUsage(cpuNanoseconds: info.ri_user_time + info.ri_system_time,
+                            footprint: info.ri_phys_footprint,
+                            uptime: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func cpuPercent(since previous: ProcessUsage) -> Double? {
+        guard uptime > previous.uptime, cpuNanoseconds >= previous.cpuNanoseconds else { return nil }
+        return Double(cpuNanoseconds - previous.cpuNanoseconds) / 1_000_000_000
+            / (uptime - previous.uptime) * 100
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var loginItem: NSMenuItem!
     private var windows: [NSWindow] = []
@@ -1916,6 +1942,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let updater = Updater()
     private var autoUpdateItem: NSMenuItem!
     private var prereleaseItem: NSMenuItem!
+    private var cpuUsageItem: NSMenuItem!
+    private var memoryUsageItem: NSMenuItem!
+    private var usageTimer: Timer?
+    private var previousUsage: ProcessUsage?
+    private var reportedUsageError = false
     private var wallpaper = Wallpaper(
         rawValue: UserDefaults.standard.string(forKey: "wallpaper") ?? "") ?? .garden
     private let fps = 12.0
@@ -2106,6 +2137,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         prereleaseItem = add("Include Prerelease Updates", #selector(togglePrereleases))
         prereleaseItem.state = updater.includePrereleases ? .on : .off
         _ = add("Check for Updates...", #selector(checkForUpdates))
+        cpuUsageItem = NSMenuItem(title: "CPU: Measuring...", action: nil, keyEquivalent: "")
+        cpuUsageItem.isEnabled = false
+        menu.addItem(cpuUsageItem)
+        memoryUsageItem = NSMenuItem(title: "Memory: Measuring...", action: nil, keyEquivalent: "")
+        memoryUsageItem.isEnabled = false
+        menu.addItem(memoryUsageItem)
+        updateUsageVisibility()
         let versionItem = NSMenuItem(title: "Version \(Updater.currentVersion)",
                                      action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
@@ -2120,6 +2158,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateLoginItem()
         prereleaseItem.isEnabled = !updater.isBusy
         prereleaseItem.state = updater.includePrereleases ? .on : .off
+        updateUsageVisibility()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        guard updater.includePrereleases else { return }
+        previousUsage = nil
+        refreshUsage()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshUsage() }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        usageTimer = timer
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        usageTimer?.invalidate()
+        usageTimer = nil
+        previousUsage = nil
+    }
+
+    private func updateUsageVisibility() {
+        cpuUsageItem.isHidden = !updater.includePrereleases
+        memoryUsageItem.isHidden = !updater.includePrereleases
+    }
+
+    private func refreshUsage() {
+        guard let usage = ProcessUsage.read() else {
+            if !reportedUsageError {
+                NSLog("Ascii World: unable to read process usage: %s", strerror(errno))
+                reportedUsageError = true
+            }
+            cpuUsageItem.title = "CPU: Unavailable"
+            memoryUsageItem.title = "Memory: Unavailable"
+            previousUsage = nil
+            return
+        }
+        reportedUsageError = false
+        if let previous = previousUsage, let percent = usage.cpuPercent(since: previous) {
+            cpuUsageItem.title = String(format: "CPU: %.1f%%", percent)
+        } else {
+            cpuUsageItem.title = "CPU: Measuring..."
+        }
+        memoryUsageItem.title = String(format: "Memory: %.1f MB", Double(usage.footprint) / 1_000_000)
+        previousUsage = usage
     }
 
     private func updateLoginItem() {
@@ -2203,6 +2284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updater.includePrereleases.toggle()
         prereleaseItem.state = updater.includePrereleases ? .on : .off
+        updateUsageVisibility()
     }
 
     @objc private func checkForUpdates() {

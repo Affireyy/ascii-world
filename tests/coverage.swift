@@ -96,16 +96,35 @@ private extension AppDelegate {
             NSStatusBar.system.removeStatusItem(statusItem)
         }
 
-        buildMenu()
         defaults.removeObject(forKey: "includePrereleases")
+        buildMenu()
         require(!updater.includePrereleases, "Prereleases must be opt-in by default")
+        require(cpuUsageItem.isHidden && memoryUsageItem.isHidden,
+                "Usage must be hidden when prereleases are disabled")
+        menuWillOpen(statusItem.menu!)
+        require(usageTimer == nil, "Disabled usage must not start a timer")
         togglePrereleases()
         require(updater.includePrereleases && prereleaseItem.state == .on,
                 "The menu must enable and persist prereleases")
+        require(!cpuUsageItem.isHidden && !memoryUsageItem.isHidden,
+                "Usage must appear when prereleases are enabled")
+        menuWillOpen(statusItem.menu!)
+        require(usageTimer != nil && previousUsage != nil && memoryUsageItem.title.hasPrefix("Memory: "),
+                "Opening the menu must begin sampling process usage")
+        require(cpuUsageItem.title == "CPU: Measuring...", "The first sample must not invent a CPU rate")
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while cpuUsageItem.title == "CPU: Measuring..." && Date() < deadline {
+            _ = RunLoop.current.run(mode: .eventTracking, before: deadline)
+        }
+        require(cpuUsageItem.title.hasSuffix("%"), "The menu tracking timer must update CPU usage")
+        menuDidClose(statusItem.menu!)
+        require(usageTimer == nil && previousUsage == nil, "Closing the menu must stop usage sampling")
         require(Updater().includePrereleases, "The prerelease choice must survive a new updater")
         togglePrereleases()
         require(!updater.includePrereleases && prereleaseItem.state == .off,
                 "The menu must allow returning to the stable channel")
+        require(cpuUsageItem.isHidden && memoryUsageItem.isHidden,
+                "Returning to the stable channel must hide usage")
         for choice in Wallpaper.allCases {
             pickWallpaper(wallpaperItems[choice]!)
             let submenu = optionsItem.submenu!
@@ -183,5 +202,11 @@ require(canvas.chars.allSatisfy { $0 == 32 }, "Clearing must empty every cell")
 require(previous[0] == 88, "Clearing must preserve shared array snapshots")
 AppDelegate().checkPlaybackTimers()
 AppDelegate().checkMenuSettings()
+private let usageStart = ProcessUsage(cpuNanoseconds: 1_000_000_000, footprint: 0, uptime: 10)
+private let usageEnd = ProcessUsage(cpuNanoseconds: 4_000_000_000, footprint: 0, uptime: 12)
+require(usageEnd.cpuPercent(since: usageStart) == 150,
+        "CPU usage must account for multiple cores and elapsed time")
+require(usageStart.cpuPercent(since: usageEnd) == nil,
+        "Invalid samples must not produce a CPU rate")
 checkJapaneseLandscape()
 print("Coverage, playback, canvas, menu settings and landscape checks passed")

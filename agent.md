@@ -143,6 +143,8 @@ Settings are in `UserDefaults`.
 
 Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. The single **Wallpaper Options** submenu is rebuilt from the selected `Wallpaper.options`. The wallpaper handler matches items by title.
 
+When prereleases are enabled, the menu displays process CPU and physical memory footprint. CPU samples use one-core percentages and are refreshed only while the menu is open.
+
 **Start at Login** uses `SMAppService.mainApp`. Its state is re-read each time the menu opens.
 
 ## Pausing
