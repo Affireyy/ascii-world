@@ -70,7 +70,9 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 Choose **Open Ascii World...** for the optional wallpaper browser. Use the arrows
 to browse, then **Apply** to change your wallpaper. The settings icon opens the
 settings panel. Previews are recordings of the default settings, not live views
-of your current settings. In Settings, choose which wallpapers appear in the menu
+of your current settings; the entire recording scales to fit when the window is
+resized. Use the close button in the upper-right corner to close the browser.
+In Settings, choose which wallpapers appear in the menu
 bar; all remain available in the browser, even if none are shown in the menu.
 
 | Menu item | What it does |

@@ -75,12 +75,16 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
         if window == nil {
             preview = selected
             showingSettings = false
-            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720),
+            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 596.25),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
             panel.title = "Ascii World"
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
+            for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                panel.standardWindowButton(button)?.isHidden = true
+            }
+            panel.isMovableByWindowBackground = true
             panel.backgroundColor = .black
             panel.appearance = NSAppearance(named: .darkAqua)
             panel.minSize = NSSize(width: 780, height: 560)
@@ -102,6 +106,10 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
         window = nil
     }
 
+    func close() {
+        window?.performClose(nil)
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         windowActive = true
     }
@@ -121,10 +129,10 @@ private struct ControlPanel: View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 Color.black
-                let width = max(geometry.size.width, geometry.size.height * 16 / 9)
+                let previewSize = fittedPreviewSize(in: geometry.size)
                 PreviewImage(resource: previewResource(bridge.preview),
                              playing: bridge.windowActive)
-                    .frame(width: width, height: width * 9 / 16)
+                    .frame(width: previewSize.width, height: previewSize.height)
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .id(bridge.preview.rawValue)
                     .transition(.opacity)
@@ -150,26 +158,38 @@ private struct ControlPanel: View {
                         .accessibilityLabel(bridge.showingSettings ? "Close settings" : "Open settings")
                         .help(bridge.showingSettings ? "Close settings" : "Settings")
                         Spacer()
+                        Button { bridge.close() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 36, height: 36)
+                                .modifier(GlassSurface(shape: Circle()))
+                        }
+                        .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == "close"))
+                        .onHover { setHover("close", $0) }
+                        .accessibilityLabel("Close window")
+                        .help("Close window")
                     }
                     Spacer()
                     browserControls
                 }
                 .padding(.horizontal, 24)
-                .padding(.top, 52)
-                .padding(.bottom, 30)
+                .padding(.top, 16)
+                .padding(.bottom, 14)
 
                 if bridge.showingSettings {
                     settings
                         .frame(width: min(390, geometry.size.width - 48),
-                               height: max(240, geometry.size.height - 132))
+                               height: max(240, geometry.size.height - 94))
                         .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 22)))
                         .padding(.leading, 24)
-                        .padding(.top, 108)
+                        .padding(.top, 70)
                         .transition(.opacity.combined(with: .move(edge: .leading)))
                 }
             }
             .clipped()
         }
+        .ignoresSafeArea()
         .frame(minWidth: 780, minHeight: 560)
         .preferredColorScheme(.dark)
         .onReceive(refresh) { _ in
@@ -196,22 +216,6 @@ private struct ControlPanel: View {
                     .tracking(1.5)
                     .foregroundStyle(.white.opacity(0.75))
             }
-            HStack(spacing: 10) {
-                arrow("chevron.left", label: "Previous wallpaper", direction: -1)
-                Button {
-                    withAnimation(motion) { bridge.applyPreview() }
-                } label: {
-                    Text(bridge.preview == bridge.selected ? "Applied" : "Apply")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(bridge.preview == bridge.selected ? 0.7 : 1))
-                        .frame(width: 108, height: 46)
-                        .modifier(GlassSurface(shape: Capsule()))
-                }
-                .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == "apply"))
-                .onHover { setHover("apply", $0) }
-                .disabled(bridge.preview == bridge.selected)
-                arrow("chevron.right", label: "Next wallpaper", direction: 1)
-            }
             HStack(spacing: 6) {
                 ForEach(Wallpaper.allCases, id: \.rawValue) { wallpaper in
                     Circle()
@@ -221,6 +225,24 @@ private struct ControlPanel: View {
                 }
             }
             .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                arrow("chevron.left", label: "Previous wallpaper", direction: -1)
+                Button {
+                    withAnimation(motion) { bridge.applyPreview() }
+                } label: {
+                    Text(bridge.preview == bridge.selected ? "Applied" : "Apply")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(bridge.preview == bridge.selected ? 0.7 : 1))
+                        .frame(width: 108, height: 46)
+                        .background(.white.opacity(bridge.preview == bridge.selected ? 0.05 : 0.18), in: Capsule())
+                }
+                .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == "apply"))
+                .onHover { setHover("apply", $0) }
+                .disabled(bridge.preview == bridge.selected)
+                arrow("chevron.right", label: "Next wallpaper", direction: 1)
+            }
+            .padding(6)
+            .modifier(GlassSurface(shape: Capsule()))
         }
         .frame(maxWidth: .infinity)
     }
@@ -233,7 +255,6 @@ private struct ControlPanel: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 46, height: 46)
-                .modifier(GlassSurface(shape: Circle()))
         }
         .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == symbol))
         .onHover { setHover(symbol, $0) }
@@ -299,6 +320,40 @@ private struct ControlPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .toggleStyle(SettingsCheckboxStyle())
+    }
+
+    private struct SettingsCheckboxStyle: ToggleStyle {
+        @Environment(\.isEnabled) private var isEnabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                HStack(spacing: 10) {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(configuration.isOn ? Color.white.opacity(0.9) : Color.white.opacity(0.08))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(.white.opacity(0.4), lineWidth: 1))
+                        .overlay {
+                            if configuration.isOn {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.black)
+                            }
+                        }
+                        .frame(width: 19, height: 19)
+                    configuration.label
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+                .opacity(isEnabled ? 1 : 0.45)
+            }
+            .buttonStyle(.plain)
+            .accessibilityRepresentation {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+                    .toggleStyle(.checkbox)
+            }
+        }
     }
 
     private func actionButton(_ title: String, _ action: String) -> some View {
@@ -315,6 +370,11 @@ private struct ControlPanel: View {
             }
         )).disabled(item?.isEnabled != true)
     }
+}
+
+func fittedPreviewSize(in size: CGSize) -> CGSize {
+    let width = min(size.width, size.height * 16 / 9)
+    return CGSize(width: width, height: width * 9 / 16)
 }
 
 private func previewResource(_ wallpaper: Wallpaper) -> String {

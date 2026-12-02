@@ -126,6 +126,16 @@ private extension AppDelegate {
         defaults.removeObject(forKey: "hiddenMenuWallpapers")
         buildMenu()
         #if CONTROL_PANEL
+        for size in [CGSize(width: 1060, height: 720), CGSize(width: 1600, height: 560),
+                     CGSize(width: 780, height: 1000)] {
+            let fitted = fittedPreviewSize(in: size)
+            require(fitted.width <= size.width && fitted.height <= size.height,
+                    "Preview must fit without cropping")
+            require(abs(fitted.width / fitted.height - 16.0 / 9.0) < 0.0001,
+                    "Preview must retain its recorded aspect ratio")
+            require(abs(fitted.width - size.width) < 0.0001 || abs(fitted.height - size.height) < 0.0001,
+                    "Preview must use the available window space")
+        }
         guard let panel = controlPanel else { fatalError("Control panel must be installed") }
         let initiallySelected = wallpaper
         panel.preview = .garden
