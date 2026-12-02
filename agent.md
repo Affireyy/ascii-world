@@ -16,7 +16,6 @@ Repository: https://github.com/affireyy/ascii-world (public, default branch `mai
 | File | Purpose |
 |---|---|
 | `main.swift` | Wallpapers, rendering, menu and app lifecycle. Holds the only top-level code. |
-| `StarrySky.swift` | Starry Sky wallpaper and its color options |
 | `updater.swift` | `Updater`: checks, verifies and installs GitHub releases |
 | `VERSION` | The one place the version number is set, for example `1.2.0` |
 | `build.sh` | Compiles, makes the icon and app bundle, signs it and creates the DMG |
@@ -39,7 +38,7 @@ bash tests/test-coverage.sh # run coverage, playback and menu checks on macOS
 bash tests/test-updater.sh  # check release selection and beta version ordering
 ```
 
-`build.sh` compiles `main.swift`, `StarrySky.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
+`build.sh` compiles `main.swift` and `updater.swift` for `arm64` and `x86_64` with a macOS 13 target, joins them with `lipo`, builds the icon with `sips` and `iconutil`, writes `Info.plist`, signs ad hoc and creates `Ascii World.dmg`.
 
 **Add every new Swift file to the `swiftc` line in `build.sh`.** Only `main.swift` may contain top-level statements.
 
