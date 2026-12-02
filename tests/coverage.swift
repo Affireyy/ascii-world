@@ -153,10 +153,11 @@ private extension AppDelegate {
         let initiallySelected = wallpaper
         panel.preview = .garden
         panel.advancePreview(-1)
-        require(panel.preview == Wallpaper.allCases.last, "Previous preview must wrap around")
+        require(panel.preview == Wallpaper.allCases.last && panel.previewDirection == -1,
+                "Previous preview must wrap around and slide backwards")
         panel.advancePreview(1)
         panel.advancePreview(1)
-        require(panel.preview == .bloom && wallpaper == initiallySelected,
+        require(panel.preview == .bloom && panel.previewDirection == 1 && wallpaper == initiallySelected,
                 "Browsing previews must not change the applied wallpaper")
         for choice in Wallpaper.allCases { panel.setVisible(choice, false) }
         require(wallpaperItems.values.allSatisfy(\.isHidden), "All menu wallpapers can be hidden")

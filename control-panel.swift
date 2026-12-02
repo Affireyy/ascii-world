@@ -9,6 +9,7 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
     private let visibilityKey = "hiddenMenuWallpapers"
     private let openItem: NSMenuItem
     @Published var preview: Wallpaper = .garden
+    @Published private(set) var previewDirection = 1
     @Published var showingSettings = false
     @Published var windowActive = false
     @Published var hoveredControl: String?
@@ -30,8 +31,9 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
 
     func advancePreview(_ direction: Int) {
         let wallpapers = Wallpaper.allCases
-        guard let index = wallpapers.firstIndex(of: preview), !wallpapers.isEmpty else { return }
+        guard direction != 0, let index = wallpapers.firstIndex(of: preview), !wallpapers.isEmpty else { return }
         let next = ((index + direction) % wallpapers.count + wallpapers.count) % wallpapers.count
+        previewDirection = direction > 0 ? 1 : -1
         preview = wallpapers[next]
     }
 
@@ -140,13 +142,16 @@ private struct ControlPanel: View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 Color.black
-                PreviewScene(wallpaper: bridge.preview, desktopSize: desktopSize,
-                             topInset: topInset, playing: bridge.windowActive)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .id(bridge.preview.rawValue)
-                    .transition(.opacity)
-                    .clipped()
-                    .accessibilityLabel("Preview: \(bridge.preview.rawValue)")
+                ZStack {
+                    PreviewScene(wallpaper: bridge.preview, desktopSize: desktopSize,
+                                 topInset: topInset, playing: bridge.windowActive)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .id(bridge.preview.rawValue)
+                        .transition(previewTransition)
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+                .accessibilityLabel("Preview: \(bridge.preview.rawValue)")
 
                 LinearGradient(colors: [.black.opacity(0.35), .clear, .black.opacity(0.7)],
                                startPoint: .top, endPoint: .bottom)
@@ -211,6 +216,12 @@ private struct ControlPanel: View {
         reduceMotion ? nil : .easeInOut(duration: 0.24)
     }
 
+    private var previewTransition: AnyTransition {
+        let offset = CGFloat(bridge.previewDirection) * 32
+        return .asymmetric(insertion: .offset(x: offset).combined(with: .opacity),
+                           removal: .opacity)
+    }
+
     private var browserControls: some View {
         VStack(spacing: 12) {
             VStack(spacing: 4) {
@@ -257,12 +268,15 @@ private struct ControlPanel: View {
 
     private func arrow(_ symbol: String, label: String, direction: Int) -> some View {
         Button {
-            withAnimation(motion) { bridge.advancePreview(direction) }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.36)) {
+                bridge.advancePreview(direction)
+            }
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 38, height: 38)
+                .background(.white.opacity(bridge.hoveredControl == symbol ? 0.16 : 0), in: Circle())
         }
         .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == symbol))
         .onHover { setHover(symbol, $0) }
