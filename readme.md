@@ -42,6 +42,12 @@ A lantern-lit, tiered building is framed by two sakura trees and a garden, with 
 
 ![Animated Japanese Landscape wallpaper](previews/japanese-landscape.gif)
 
+### Starry Sky
+
+A twinkling starfield with a distant Milky Way, shooting stars and occasional meteor showers. Choose from six star color palettes.
+
+![Animated Starry Sky wallpaper](previews/starry-sky.gif)
+
 ## Requirements
 
 - macOS 13 or later
@@ -63,8 +69,8 @@ Ascii World has no Dock icon. Use **✿** in the menu bar.
 
 | Menu item | What it does |
 |---|---|
-| Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape | Switches wallpaper |
-| Wallpaper Options | Shows settings for the selected wallpaper: Garden or landscape sky, Bloom colors, Black Hole colors, Petal colors or Storm colors |
+| Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky | Switches wallpaper |
+| Wallpaper Options | Shows settings for the selected wallpaper, including skies and color palettes |
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Restarts the current wallpaper's animation |
 | Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |

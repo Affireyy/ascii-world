@@ -49,6 +49,32 @@ func checkJapaneseLandscape() {
     JapaneseLandscape(cols: 150, rows: 50).checkComposition()
 }
 
+private extension StarrySky {
+    func checkAnimation() {
+        require(chars.prefix(cols).allSatisfy { $0 == 32 }, "Stars must not occupy the menu strip")
+        for option in StarColor.allCases {
+            apply(option: option.rawValue, animated: false)
+            step(0)
+            require(tint == option.colors, "The selected star palette must apply while paused")
+            require(chars.contains { $0 != 32 }, "The starfield must remain visible while paused")
+            require(chars.allSatisfy { $0 < 128 }, "Stars must use ASCII")
+            require(colors.allSatisfy { Int($0) < inks.count }, "Star colors must be valid")
+        }
+        nextShot = 0
+        step(0)
+        require(!meteors.isEmpty, "A scheduled shooting star must appear")
+        nextShower = 0
+        step(0.5)
+        require(showerLeft > 0, "A scheduled meteor shower must begin")
+        plant()
+        require(time == 0 && nextShot == 2 && nextShower >= 30 && nextShower <= 60 &&
+                meteors.isEmpty && showerLeft == 0, "Restart must reset the starfield animation")
+        require(tint == StarColor.confetti.colors, "Restart must preserve the selected palette")
+        for _ in 0..<28 { step(0.5) }
+        require(chars.prefix(cols).allSatisfy { $0 == 32 }, "Animation must keep the menu strip empty")
+    }
+}
+
 private extension JapaneseLandscape {
     func checkBuildingOcclusion() {
         require(solid.indices.allSatisfy { !solid[$0] || chars[$0] == baseChars[$0] },
@@ -209,4 +235,9 @@ require(usageEnd.cpuPercent(since: usageStart) == 150,
 require(usageStart.cpuPercent(since: usageEnd) == nil,
         "Invalid samples must not produce a CPU rate")
 checkJapaneseLandscape()
+for (width, height) in [(20, 15), (50, 80), (150, 50), (300, 20)] {
+    let scene = Wallpaper.starrySky.makeScene(cols: width, rows: height, aspect: 1.8)
+    guard let sky = scene as? StarrySky else { fatalError("Wrong starry sky scene") }
+    sky.checkAnimation()
+}
 print("Coverage, playback, canvas, menu settings and landscape checks passed")

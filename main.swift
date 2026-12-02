@@ -60,6 +60,7 @@ enum Wallpaper: String, CaseIterable {
     case petalDrift = "Petal Drift"
     case rainstorm = "Rainstorm"
     case japaneseLandscape = "Japanese Landscape"
+    case starrySky = "Starry Sky"
 
     func makeScene(cols: Int, rows: Int, aspect: Double) -> Canvas {
         switch self {
@@ -69,6 +70,7 @@ enum Wallpaper: String, CaseIterable {
         case .petalDrift: return PetalDrift(cols: cols, rows: rows)
         case .rainstorm: return Rainstorm(cols: cols, rows: rows)
         case .japaneseLandscape: return JapaneseLandscape(cols: cols, rows: rows)
+        case .starrySky: return StarrySky(cols: cols, rows: rows)
         }
     }
 
@@ -81,6 +83,7 @@ enum Wallpaper: String, CaseIterable {
         case .petalDrift: return PetalColor.allCases.map { $0.rawValue }
         case .rainstorm: return StormColor.allCases.map { $0.rawValue }
         case .japaneseLandscape: return Theme.allCases.map { $0.rawValue }
+        case .starrySky: return StarColor.allCases.map { $0.rawValue }
         }
     }
 
@@ -92,6 +95,7 @@ enum Wallpaper: String, CaseIterable {
         case .petalDrift: return "petalColor"
         case .rainstorm: return "stormColor"
         case .japaneseLandscape: return "landscapeSky"
+        case .starrySky: return "starColor"
         }
     }
 

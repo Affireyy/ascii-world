@@ -17,7 +17,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK/AppIcon.iconset"
 
 echo "Compiling (Apple silicon and Intel)..."
 for ARCH in arm64 x86_64; do
-  swiftc -O -target "$ARCH-apple-macos13.0" main.swift updater.swift -o "$WORK/AsciiWorld-$ARCH"
+  swiftc -O -target "$ARCH-apple-macos13.0" main.swift StarrySky.swift updater.swift -o "$WORK/AsciiWorld-$ARCH"
 done
 lipo -create "$WORK/AsciiWorld-arm64" "$WORK/AsciiWorld-x86_64" \
   -output "$APP/Contents/MacOS/AsciiWorld"
