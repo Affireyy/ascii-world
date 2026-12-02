@@ -68,7 +68,7 @@ AppDelegate
 3. `updateBackdrop` changes the gradient only if the shown sky changed.
 4. `GlyphView.draw` groups non-empty cells by color and makes one `CTFontDrawGlyphs` call per color.
 
-Windows are rebuilt when screen parameters change. Scenes restart when that happens.
+Windows are rebuilt when screen parameters change. Scenes restart when that happens. Wallpaper windows use sRGB to match the palette and avoid larger HDR backing surfaces while retaining full display resolution.
 
 ### Canvas
 

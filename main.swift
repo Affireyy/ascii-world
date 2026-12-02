@@ -1985,6 +1985,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows = NSScreen.screens.map { screen in
             let window = NSWindow(contentRect: screen.frame, styleMask: .borderless,
                                   backing: .buffered, defer: false)
+            // All wallpaper colors are sRGB; avoid half-float HDR backing surfaces.
+            window.colorSpace = .sRGB
             // Sits above the system wallpaper and below the desktop icons.
             window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
             window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
