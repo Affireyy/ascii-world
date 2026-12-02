@@ -4,7 +4,7 @@ Live, colorful ASCII wallpapers for macOS, written in Swift.
 
 ## Wallpapers
 
-These previews are 10-second recordings with the default options, not live previews; their loops may not be seamless. Garden and Japanese Landscape default to a sky that follows the time of day.
+These previews are recordings, not live previews; their loops may not be seamless. Garden and Japanese Landscape default to a sky that follows the time of day.
 
 ### Garden
 
@@ -51,6 +51,38 @@ A twinkling starfield with a distant Milky Way, shooting stars and occasional me
 ### Planets
 
 Mercury, Venus, Earth, Mars, Jupiter, Saturn (with rings), Uranus and Neptune each have a slowly spinning shaded globe. Choose Natural, Vivid or Monochrome in **Wallpaper Options** (Saturn has its own palettes).
+
+#### Mercury
+
+![Animated Mercury wallpaper](previews/mercury.gif)
+
+#### Venus
+
+![Animated Venus wallpaper](previews/venus.gif)
+
+#### Earth
+
+![Animated Earth wallpaper](previews/earth.gif)
+
+#### Mars
+
+![Animated Mars wallpaper](previews/mars.gif)
+
+#### Jupiter
+
+![Animated Jupiter wallpaper](previews/jupiter.gif)
+
+#### Saturn
+
+![Animated Saturn wallpaper](previews/saturn.gif)
+
+#### Uranus
+
+![Animated Uranus wallpaper](previews/uranus.gif)
+
+#### Neptune
+
+![Animated Neptune wallpaper](previews/neptune.gif)
 
 ## Requirements
 
