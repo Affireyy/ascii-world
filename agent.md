@@ -226,7 +226,7 @@ For stable releases, raise `VERSION`, commit and push `main`, then run `bash rel
 - [ ] `bash build.sh` finishes without errors
 - [ ] All seven wallpapers animate, and the Garden and Japanese Landscape gradients show behind the text
 - [ ] Wallpaper Options changes with the selected wallpaper, and choices survive a relaunch
-- [ ] The optional gallery previews animate on hover, selections and settings match the menu, and menu visibility survives relaunch
+- [ ] Browser previews animate while the window is active, arrows only browse, Apply changes the wallpaper, and settings and menu visibility stay synchronized
 - [ ] Pause and Resume work, and switching wallpaper while paused shows a full scene
 - [ ] Low Power Mode pauses and resumes the app when the toggle is on
 - [ ] With Pause When Covered on, fullscreen and maximized windows pause their display and uncovering resumes it; other displays keep animating

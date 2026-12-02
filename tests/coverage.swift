@@ -127,9 +127,18 @@ private extension AppDelegate {
         buildMenu()
         #if CONTROL_PANEL
         guard let panel = controlPanel else { fatalError("Control panel must be installed") }
+        let initiallySelected = wallpaper
+        panel.preview = .garden
+        panel.advancePreview(-1)
+        require(panel.preview == Wallpaper.allCases.last, "Previous preview must wrap around")
+        panel.advancePreview(1)
+        panel.advancePreview(1)
+        require(panel.preview == .bloom && wallpaper == initiallySelected,
+                "Browsing previews must not change the applied wallpaper")
         for choice in Wallpaper.allCases { panel.setVisible(choice, false) }
         require(wallpaperItems.values.allSatisfy(\.isHidden), "All menu wallpapers can be hidden")
-        panel.perform(wallpaperItems[.starrySky])
+        panel.preview = .starrySky
+        panel.applyPreview()
         require(wallpaper == .starrySky && panel.selected == .starrySky,
                 "The gallery must select wallpapers hidden from the menu")
         panel.setVisible(.garden, true)

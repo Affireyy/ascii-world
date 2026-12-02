@@ -8,8 +8,10 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
     private var window: NSWindow?
     private let visibilityKey = "hiddenMenuWallpapers"
     private let openItem: NSMenuItem
-    @Published var section = "Wallpapers"
-    @Published var hovering: Wallpaper?
+    @Published var preview: Wallpaper = .garden
+    @Published var showingSettings = false
+    @Published var windowActive = false
+    @Published var hoveredControl: String?
 
     init(menu: NSMenu, wallpaperItems: [Wallpaper: NSMenuItem]) {
         self.menu = menu
@@ -24,6 +26,17 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
 
     var selected: Wallpaper {
         wallpaperItems.first { $0.value.state == .on }?.key ?? .garden
+    }
+
+    func advancePreview(_ direction: Int) {
+        let wallpapers = Wallpaper.allCases
+        guard let index = wallpapers.firstIndex(of: preview), !wallpapers.isEmpty else { return }
+        let next = ((index + direction) % wallpapers.count + wallpapers.count) % wallpapers.count
+        preview = wallpapers[next]
+    }
+
+    func applyPreview() {
+        perform(wallpaperItems[preview])
     }
 
     func item(_ action: String) -> NSMenuItem? {
@@ -60,10 +73,16 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
 
     @objc func open() {
         if window == nil {
+            preview = selected
+            showingSettings = false
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720),
-                                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
             panel.title = "Ascii World"
+            panel.titleVisibility = .hidden
+            panel.titlebarAppearsTransparent = true
+            panel.backgroundColor = .black
+            panel.appearance = NSAppearance(named: .darkAqua)
             panel.minSize = NSSize(width: 780, height: 560)
             panel.isReleasedWhenClosed = false
             panel.delegate = self
@@ -78,115 +97,166 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        hovering = nil
+        windowActive = false
         window?.contentView = nil
         window = nil
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        windowActive = true
+    }
+
     func windowDidResignKey(_ notification: Notification) {
-        hovering = nil
+        windowActive = false
+        hoveredControl = nil
     }
 }
 
 private struct ControlPanel: View {
     @ObservedObject var bridge: ControlPanelBridge
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            if bridge.section == "Wallpapers" { gallery } else { settings }
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                Color.black
+                let width = max(geometry.size.width, geometry.size.height * 16 / 9)
+                PreviewImage(resource: previewResource(bridge.preview),
+                             playing: bridge.windowActive)
+                    .frame(width: width, height: width * 9 / 16)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .id(bridge.preview.rawValue)
+                    .transition(.opacity)
+                    .clipped()
+                    .accessibilityLabel("Preview: \(bridge.preview.rawValue)")
+
+                LinearGradient(colors: [.black.opacity(0.35), .clear, .black.opacity(0.7)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+                VStack {
+                    HStack {
+                        Button {
+                            withAnimation(motion) { bridge.showingSettings.toggle() }
+                        } label: {
+                            Image(systemName: bridge.showingSettings ? "xmark" : "gearshape")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 46, height: 46)
+                                .modifier(GlassSurface(shape: Circle()))
+                        }
+                        .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == "settings"))
+                        .onHover { setHover("settings", $0) }
+                        .accessibilityLabel(bridge.showingSettings ? "Close settings" : "Open settings")
+                        .help(bridge.showingSettings ? "Close settings" : "Settings")
+                        Spacer()
+                    }
+                    Spacer()
+                    browserControls
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 52)
+                .padding(.bottom, 30)
+
+                if bridge.showingSettings {
+                    settings
+                        .frame(width: min(390, geometry.size.width - 48),
+                               height: max(240, geometry.size.height - 132))
+                        .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 22)))
+                        .padding(.leading, 24)
+                        .padding(.top, 108)
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                }
+            }
+            .clipped()
         }
         .frame(minWidth: 780, minHeight: 560)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .preferredColorScheme(.dark)
         .onReceive(refresh) { _ in
-            guard NSApp.keyWindow?.title == "Ascii World" else { return }
+            guard bridge.windowActive else { return }
             bridge.menu.delegate?.menuNeedsUpdate?(bridge.menu)
             bridge.objectWillChange.send()
         }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private var motion: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.24)
+    }
+
+    private var browserControls: some View {
+        VStack(spacing: 12) {
+            VStack(spacing: 4) {
+                Text(bridge.preview.rawValue)
+                    .font(.system(size: 25, weight: .semibold))
+                    .shadow(color: .black.opacity(0.6), radius: 8, y: 2)
+                    .id(bridge.preview.rawValue)
+                    .transition(.opacity)
+                Text(bridge.preview == bridge.selected ? "CURRENT WALLPAPER" : "PREVIEW")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(1.5)
+                    .foregroundStyle(.white.opacity(0.75))
+            }
             HStack(spacing: 10) {
-                Image(systemName: "sparkles.rectangle.stack.fill")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.pink)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ascii World").font(.headline)
-                    Text("YOUR DESKTOP, ALIVE").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                arrow("chevron.left", label: "Previous wallpaper", direction: -1)
+                Button {
+                    withAnimation(motion) { bridge.applyPreview() }
+                } label: {
+                    Text(bridge.preview == bridge.selected ? "Applied" : "Apply")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(bridge.preview == bridge.selected ? 0.7 : 1))
+                        .frame(width: 108, height: 46)
+                        .modifier(GlassSurface(shape: Capsule()))
+                }
+                .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == "apply"))
+                .onHover { setHover("apply", $0) }
+                .disabled(bridge.preview == bridge.selected)
+                arrow("chevron.right", label: "Next wallpaper", direction: 1)
+            }
+            HStack(spacing: 6) {
+                ForEach(Wallpaper.allCases, id: \.rawValue) { wallpaper in
+                    Circle()
+                        .fill(.white.opacity(wallpaper == bridge.preview ? 0.9 : 0.3))
+                        .frame(width: wallpaper == bridge.preview ? 6 : 4,
+                               height: wallpaper == bridge.preview ? 6 : 4)
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 24).padding(.bottom, 24)
-            nav("Wallpapers", "square.grid.2x2")
-            nav("Settings", "slider.horizontal.3")
-            Spacer()
-            Text("MADE OF LITTLE MOMENTS")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.tertiary)
-                .padding(12)
+            .accessibilityHidden(true)
         }
-        .frame(width: 205)
-        .frame(maxHeight: .infinity)
-        .background(.regularMaterial)
+        .frame(maxWidth: .infinity)
     }
 
-    private func nav(_ title: String, _ symbol: String) -> some View {
-        Button { bridge.section = title } label: {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(bridge.section == title ? Color.primary.opacity(0.09) : .clear,
-                            in: RoundedRectangle(cornerRadius: 9))
+    private func arrow(_ symbol: String, label: String, direction: Int) -> some View {
+        Button {
+            withAnimation(motion) { bridge.advancePreview(direction) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .modifier(GlassSurface(shape: Circle()))
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 10)
+        .buttonStyle(QuietButtonStyle(hovering: bridge.hoveredControl == symbol))
+        .onHover { setHover(symbol, $0) }
+        .accessibilityLabel(label)
+        .help(label)
     }
 
-    private var gallery: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("YOUR COLLECTION")
-                            .font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(.secondary)
-                        Text("Wallpapers").font(.system(size: 30, weight: .bold))
-                        Text("A little world for every mood. Hover to see it move.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text("\(Wallpaper.allCases.count) WALLPAPERS")
-                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16)], spacing: 20) {
-                    ForEach(Wallpaper.allCases, id: \.rawValue) { wallpaper in
-                        WallpaperCard(bridge: bridge, wallpaper: wallpaper, selected: bridge.selected == wallpaper) {
-                            bridge.perform(bridge.wallpaperItems[wallpaper])
-                        }
-                    }
-                }
-                Text("Previews show default settings and may not loop seamlessly.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(28)
-        }
+    private func setHover(_ control: String, _ inside: Bool) {
+        if inside { bridge.hoveredControl = control }
+        else if bridge.hoveredControl == control { bridge.hoveredControl = nil }
     }
 
     private var settings: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("MAKE IT YOURS").font(.system(size: 10, weight: .bold))
-                        .tracking(1.4).foregroundStyle(.secondary)
-                    Text("Settings").font(.system(size: 30, weight: .bold))
-                    Text("Everything in one place. Changes also appear in the menu bar.")
-                        .foregroundStyle(.secondary)
+                    Text("Settings").font(.system(size: 22, weight: .semibold))
+                    Text("Changes also appear in the menu bar.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 GroupBox("Wallpaper options") {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(bridge.selected.rawValue).font(.headline)
+                        Text("Applied: \(bridge.selected.rawValue)").font(.headline)
                         Picker("Style", selection: Binding(
                             get: { bridge.options.first { $0.state == .on }?.title ?? "" },
                             set: { value in bridge.perform(bridge.options.first { $0.title == value }) }
@@ -201,7 +271,7 @@ private struct ControlPanel: View {
                 }
                 GroupBox("Menu bar wallpapers") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Choose which wallpapers appear in the menu bar. All remain available in the gallery.")
+                        Text("Choose which wallpapers appear in the menu bar. All remain available in the browser.")
                             .font(.caption).foregroundStyle(.secondary)
                         ForEach(Wallpaper.allCases, id: \.rawValue) { wallpaper in
                             Toggle(wallpaper.rawValue, isOn: Binding(
@@ -225,7 +295,9 @@ private struct ControlPanel: View {
                         Text("Version \(Updater.currentVersion)").font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 }
-            }.padding(28).frame(maxWidth: 720, alignment: .leading)
+                Text("Previews are default-setting recordings and may not loop seamlessly.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -245,67 +317,43 @@ private struct ControlPanel: View {
     }
 }
 
-private struct WallpaperCard: View {
-    @ObservedObject var bridge: ControlPanelBridge
-    let wallpaper: Wallpaper
-    let selected: Bool
-    let select: () -> Void
-
-    private var resource: String {
-        switch wallpaper {
-        case .garden: return "garden"
-        case .bloom: return "bloom"
-        case .blackHole: return "black-hole"
-        case .petalDrift: return "petal-drift"
-        case .rainstorm: return "rainstorm"
-        case .japaneseLandscape: return "japanese-landscape"
-        case .starrySky: return "starry-sky"
-        }
-    }
-
-    var body: some View {
-        Button(action: select) {
-            VStack(alignment: .leading, spacing: 9) {
-                ZStack(alignment: .topTrailing) {
-                    GeometryReader { geometry in
-                        PreviewImage(resource: resource, playing: bridge.hovering == wallpaper)
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                    }
-                        .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                        .background(.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                    if selected {
-                        Label("Active", systemImage: "checkmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 9).padding(.vertical, 5)
-                            .modifier(GlassBadge())
-                            .padding(9)
-                    }
-                }
-                HStack {
-                    Text(wallpaper.rawValue).font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.pink) }
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if inside { bridge.hovering = wallpaper }
-            else if bridge.hovering == wallpaper { bridge.hovering = nil }
-        }
-        .onDisappear { if bridge.hovering == wallpaper { bridge.hovering = nil } }
+private func previewResource(_ wallpaper: Wallpaper) -> String {
+    switch wallpaper {
+    case .garden: return "garden"
+    case .bloom: return "bloom"
+    case .blackHole: return "black-hole"
+    case .petalDrift: return "petal-drift"
+    case .rainstorm: return "rainstorm"
+    case .japaneseLandscape: return "japanese-landscape"
+    case .starrySky: return "starry-sky"
     }
 }
 
-private struct GlassBadge: ViewModifier {
+private struct GlassSurface<S: Shape>: ViewModifier {
+    let shape: S
+
     @ViewBuilder func body(content: Content) -> some View {
         if #available(macOS 26, *) {
-            content.glassEffect(.regular, in: Capsule())
+            content.background(.black.opacity(0.32), in: shape)
+                .glassEffect(.regular, in: shape)
         } else {
-            content.background(.regularMaterial, in: Capsule())
+            content.background(.ultraThinMaterial, in: shape)
+                .background(.black.opacity(0.32), in: shape)
+                .overlay(shape.stroke(.white.opacity(0.18), lineWidth: 0.5))
         }
+    }
+}
+
+private struct QuietButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let hovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.96 : hovering ? 1.04 : 1)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hovering)
     }
 }
 

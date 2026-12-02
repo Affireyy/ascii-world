@@ -67,11 +67,11 @@ The app is ad-hoc signed and not notarized. If you share the DMG with another Ma
 
 Ascii World has no Dock icon. Use **✿** in the menu bar.
 
-Choose **Open Ascii World...** for the optional wallpaper gallery and settings window.
-Hover over a preview to animate it, and click a wallpaper to apply it. Previews are
-recordings of the default settings, not live views of your current settings.
-In Settings, choose which wallpapers appear in the menu bar; all remain available
-in the gallery, even if none are shown in the menu.
+Choose **Open Ascii World...** for the optional wallpaper browser. Use the arrows
+to browse, then **Apply** to change your wallpaper. The settings icon opens the
+settings panel. Previews are recordings of the default settings, not live views
+of your current settings. In Settings, choose which wallpapers appear in the menu
+bar; all remain available in the browser, even if none are shown in the menu.
 
 | Menu item | What it does |
 |---|---|
