@@ -90,6 +90,9 @@ enum Wallpaper: String, CaseIterable {
         }
     }
 
+    // Only these scenes use weather, so only they ever cause a lookup.
+    var usesWeather: Bool { self == .garden || self == .japaneseLandscape }
+
     // The first entry is the default.
     var options: [String] {
         switch self {
@@ -260,6 +263,9 @@ class Canvas {
     var colors: [UInt8]
     // The colors that cells index into. A wallpaper may append its own.
     var inks = palette
+    // Set by the weather: how gray the sky is, and a lightning flash. Both 0...1.
+    var gloom = 0.0
+    var flash = 0.0
 
     init(cols: Int, rows: Int) {
         self.cols = max(cols, 20)
@@ -299,6 +305,598 @@ class Canvas {
     func step(_ dt: Double) {}
 }
 
+// MARK: - Weather
+
+// What the sky is doing right now. Every value is already scaled to 0...1.
+struct Weather: Equatable {
+    var rain = 0.0          // falling rain
+    var snow = 0.0          // falling snow
+    var thunder = false
+    var cloud = 0.0         // overcast
+    var wind = 0.0          // -1...1, positive blows to the right
+    var temperature = 15.0  // degrees Celsius
+}
+
+enum WeatherMode: String, CaseIterable {
+    case live = "Live (from your location)"
+    case off = "Off"
+    case rain = "Preview: Rain"
+    case thunder = "Preview: Thunderstorm"
+    case snow = "Preview: Snow"
+
+    var preview: Weather? {
+        switch self {
+        case .rain:
+            return Weather(rain: 0.7, snow: 0, thunder: false, cloud: 0.9, wind: 0.3, temperature: 8)
+        case .thunder:
+            return Weather(rain: 0.9, snow: 0, thunder: true, cloud: 1, wind: 0.5, temperature: 14)
+        case .snow:
+            return Weather(rain: 0, snow: 0.7, thunder: false, cloud: 0.9, wind: 0.15, temperature: -3)
+        default:
+            return nil
+        }
+    }
+}
+
+// Real weather from Open-Meteo, which needs no account and no API key. The place
+// comes from a city the user picked, or from a rough guess based on the IP address.
+final class WeatherService {
+    static let shared = WeatherService()
+
+    private struct Place {
+        let latitude: Double
+        let longitude: Double
+        let name: String
+    }
+
+    private let defaults = UserDefaults.standard
+    private let jsonLoader: ((URL, @escaping ([String: Any]?) -> Void) -> Void)?
+    private var live = Weather()
+    private var timer: Timer?
+    private var fetching = false
+    private var requestGeneration = 0
+    private var active = false
+    private var needed = false      // whether the screen is showing a weather wallpaper
+    private var lastFetch = Date.distantPast
+    private var guessed: Place?
+    private var guessedAt = Date.distantPast
+    private var snowAmount = 0.0
+    private var snowUpdated = CACurrentMediaTime()
+    private(set) var summary = "Weather: loading..."
+
+    init(jsonLoader: ((URL, @escaping ([String: Any]?) -> Void) -> Void)? = nil) {
+        self.jsonLoader = jsonLoader
+    }
+
+    var mode: WeatherMode {
+        get { WeatherMode(rawValue: defaults.string(forKey: "weatherMode") ?? "") ?? .off }
+        set {
+            guard newValue != mode else { return }
+            defaults.set(newValue.rawValue, forKey: "weatherMode")
+            invalidateFetch(clearCache: false)
+            setActive(needed)       // starts or stops the timer for the new mode
+        }
+    }
+
+    var cityName: String? { defaults.string(forKey: "weatherCityName") }
+
+    var current: Weather {
+        switch mode {
+        case .off: return Weather()
+        case .live: return live
+        default: return mode.preview ?? Weather()
+        }
+    }
+
+    // How deep the snow lies, 0...1. It builds up while it snows and melts after.
+    // Several screens can ask in the same frame: each call only adds the time
+    // since the previous one.
+    var snowLevel: Double {
+        let now = CACurrentMediaTime()
+        let dt = min(5, max(0, now - snowUpdated))
+        snowUpdated = now
+        let w = current
+        if w.snow > 0.05 {
+            snowAmount = min(1, snowAmount + w.snow * dt / 60)
+        } else {
+            let meltTime = w.rain > 0.05 ? 40.0 : (w.temperature > 2 ? 60.0 : 240.0)
+            snowAmount = max(0, snowAmount - dt / meltTime)
+        }
+        return snowAmount
+    }
+
+    // Called whenever the answer to "is the weather being shown?" may have changed.
+    // When it is not, stop the timer and ignore responses from in-flight requests.
+    func setActive(_ on: Bool) {
+        needed = on
+        let wanted = on && mode == .live
+        guard wanted != active || (wanted && timer == nil) else { return }
+        active = wanted
+        timer?.invalidate()
+        timer = nil
+        guard wanted else {
+            invalidateFetch(clearCache: false)
+            return
+        }
+        // Open-Meteo refreshes its data every 15 minutes.
+        let t = Timer(timeInterval: 900, repeats: true) { [weak self] _ in self?.refresh() }
+        t.tolerance = 60
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        refresh()
+    }
+
+    // Skips the request if the data is still fresh, e.g. after un-pausing.
+    func refresh(force: Bool = false) {
+        guard active, mode == .live, !fetching else { return }
+        guard force || Date().timeIntervalSince(lastFetch) > 840 else { return }
+        fetching = true
+        let generation = requestGeneration
+        place(generation: generation) { [weak self] place in
+            guard let self = self, generation == self.requestGeneration else { return }
+            guard let place = place else {
+                self.fetching = false
+                self.summary = "Weather: location unavailable"
+                return
+            }
+            self.fetchWeather(place, generation: generation)
+        }
+    }
+
+    private func invalidateFetch(clearCache: Bool = true) {
+        requestGeneration += 1
+        fetching = false
+        if clearCache { lastFetch = .distantPast }
+    }
+
+    // Looks a city up by name and keeps it. Calls back with whether it was found.
+    func setCity(_ query: String, done: @escaping (Bool) -> Void) {
+        invalidateFetch()
+        let generation = requestGeneration
+        var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
+        components.queryItems = [URLQueryItem(name: "name", value: query),
+                                 URLQueryItem(name: "count", value: "1"),
+                                 URLQueryItem(name: "language", value: "en"),
+                                 URLQueryItem(name: "format", value: "json")]
+        getJSON(components.url!.absoluteString) { json in
+            guard generation == self.requestGeneration else { return }
+            guard let hit = (json?["results"] as? [[String: Any]])?.first,
+                  let lat = (hit["latitude"] as? NSNumber)?.doubleValue,
+                  let lon = (hit["longitude"] as? NSNumber)?.doubleValue else {
+                done(false)
+                return
+            }
+            let name = [hit["name"] as? String, hit["country"] as? String].compactMap { $0 }.joined(separator: ", ")
+            self.defaults.set(lat, forKey: "weatherCityLat")
+            self.defaults.set(lon, forKey: "weatherCityLon")
+            self.defaults.set(name, forKey: "weatherCityName")
+            if self.mode != .live { self.mode = .live }
+            else { self.refresh(force: true) }
+            done(true)
+        }
+    }
+
+    func useMyLocation() {
+        invalidateFetch()
+        for key in ["weatherCityLat", "weatherCityLon", "weatherCityName"] {
+            defaults.removeObject(forKey: key)
+        }
+        if mode != .live { mode = .live }
+        else { refresh(force: true) }
+    }
+
+    // MARK: lookups
+
+    private func place(generation: Int, _ done: @escaping (Place?) -> Void) {
+        if let name = cityName,
+           defaults.object(forKey: "weatherCityLat") != nil {
+            done(Place(latitude: defaults.double(forKey: "weatherCityLat"),
+                       longitude: defaults.double(forKey: "weatherCityLon"), name: name))
+            return
+        }
+        // The IP address is only looked up every few hours.
+        if let known = guessed, Date().timeIntervalSince(guessedAt) < 6 * 3600 {
+            done(known)
+            return
+        }
+        getJSON("https://ipwho.is/") { json in
+            guard generation == self.requestGeneration else { return }
+            if let json = json, json["success"] as? Bool != false, let p = self.parsePlace(json) {
+                self.remember(p, done)
+                return
+            }
+            self.getJSON("https://ipapi.co/json/") { json in
+                guard generation == self.requestGeneration else { return }
+                if let json = json, let p = self.parsePlace(json) {
+                    self.remember(p, done)
+                } else {
+                    done(self.guessed)
+                }
+            }
+        }
+    }
+
+    private func remember(_ p: Place, _ done: (Place?) -> Void) {
+        guessed = p
+        guessedAt = Date()
+        done(p)
+    }
+
+    private func parsePlace(_ json: [String: Any]) -> Place? {
+        guard let lat = (json["latitude"] as? NSNumber)?.doubleValue,
+              let lon = (json["longitude"] as? NSNumber)?.doubleValue else { return nil }
+        // Rounded to about a kilometer: plenty for weather.
+        return Place(latitude: (lat * 100).rounded() / 100, longitude: (lon * 100).rounded() / 100,
+                     name: json["city"] as? String ?? "your area")
+    }
+
+    private func fetchWeather(_ place: Place, generation: Int) {
+        let url = "https://api.open-meteo.com/v1/forecast?latitude=\(place.latitude)&longitude=\(place.longitude)"
+            + "&current=temperature_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m&timezone=auto"
+        getJSON(url) { json in
+            guard generation == self.requestGeneration else { return }
+            self.fetching = false
+            guard let c = json?["current"] as? [String: Any],
+                  let temperature = (c["temperature_2m"] as? NSNumber)?.doubleValue,
+                  let code = (c["weather_code"] as? NSNumber)?.intValue else {
+                self.summary = "Weather: could not load"
+                return
+            }
+            self.lastFetch = Date()
+            let cover = ((c["cloud_cover"] as? NSNumber)?.doubleValue ?? 0) / 100
+            let speed = (c["wind_speed_10m"] as? NSNumber)?.doubleValue ?? 0
+            let from = (c["wind_direction_10m"] as? NSNumber)?.doubleValue ?? 0
+            self.live = WeatherService.weather(code: code, temperature: temperature, cover: cover,
+                                               speed: speed, direction: from)
+            self.summary = "\(WeatherService.describe(self.live)), \(Int(temperature.rounded())) °C in \(place.name)"
+        }
+    }
+
+    private func getJSON(_ address: String, _ done: @escaping ([String: Any]?) -> Void) {
+        guard let url = URL(string: address) else {
+            NSLog("Ascii World weather: invalid request URL")
+            done(nil)
+            return
+        }
+        if let jsonLoader = jsonLoader {
+            jsonLoader(url, done)
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("AsciiWorld", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            guard error == nil, let response = response as? HTTPURLResponse,
+                  (200..<300).contains(response.statusCode), let data = data else {
+                NSLog("Ascii World weather: request failed: %@", error?.localizedDescription ?? "invalid HTTP response")
+                DispatchQueue.main.async { done(nil) }
+                return
+            }
+            do {
+                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                if json == nil { NSLog("Ascii World weather: invalid response format") }
+                DispatchQueue.main.async { done(json) }
+            } catch {
+                NSLog("Ascii World weather: invalid JSON: %@", error.localizedDescription)
+                DispatchQueue.main.async { done(nil) }
+            }
+        }.resume()
+    }
+
+    // Turns a WMO weather code into what the wallpaper shows. Rain that falls
+    // below 0 °C is snow.
+    static func weather(code: Int, temperature: Double, cover: Double,
+                        speed: Double, direction: Double) -> Weather {
+        var rain = 0.0, snow = 0.0
+        switch code {
+        case 51: rain = 0.2
+        case 53: rain = 0.3
+        case 55: rain = 0.4
+        case 56: rain = 0.3
+        case 57: rain = 0.4
+        case 61: rain = 0.45
+        case 63: rain = 0.7
+        case 65: rain = 1.0
+        case 66: rain = 0.5
+        case 67: rain = 0.9
+        case 80: rain = 0.5
+        case 81: rain = 0.8
+        case 82: rain = 1.0
+        case 95: rain = 0.8
+        case 96, 99: rain = 1.0
+        case 71: snow = 0.4
+        case 73: snow = 0.7
+        case 75: snow = 1.0
+        case 77: snow = 0.3
+        case 85: snow = 0.5
+        case 86: snow = 1.0
+        default: break
+        }
+        if rain > 0 && temperature < 0 {
+            snow = rain
+            rain = 0
+        }
+        var w = Weather()
+        w.rain = rain
+        w.snow = snow
+        w.thunder = [95, 96, 99].contains(code)
+        w.temperature = temperature
+        // Thin or broken cloud is left out; only a mostly gray sky is drawn.
+        w.cloud = min(1, max(0, (cover - 0.35) / 0.65))
+        if code == 45 || code == 48 { w.cloud = max(w.cloud, 0.7) }
+        if rain > 0 || snow > 0 { w.cloud = max(w.cloud, 0.8) }
+        if w.thunder { w.cloud = 1 }
+        // The direction is where the wind comes from, so a west wind blows right.
+        w.wind = -sin(direction * Double.pi / 180) * min(1, max(0, speed / 35))
+        return w
+    }
+
+    static func describe(_ w: Weather) -> String {
+        if w.thunder { return "Thunderstorm" }
+        if w.snow > 0 { return "Snow" }
+        if w.rain > 0 { return w.rain < 0.35 ? "Light rain" : "Rain" }
+        return w.cloud > 0.5 ? "Cloudy" : "Clear"
+    }
+}
+
+// A hash that gives the same number for the same cell every frame.
+private func cellNoise(_ x: Int, _ y: Int, _ salt: Int = 0) -> Int {
+    var n = x &* 374761393 &+ y &* 668265263 &+ salt &* 1442695041
+    n = (n ^ (n >> 13)) &* 1274126177
+    return (n ^ (n >> 16)) & 0x7fffffff
+}
+
+// The weather effects for one scene: rain, snow, lightning, gray cloud and a
+// layer of settled snow. Each scene owns one, calls `update` at the start of
+// a frame and `drawPrecipitation` at the end.
+final class WeatherFX {
+    private struct Drop { var x: Double; var y: Double; let speed: Double; let length: Int }
+    private struct Flake { var x: Double; var y: Double; let speed: Double; let phase: Double }
+    private struct BoltCell { let x: Int; let y: Int; let stage: Int; let char: Character }
+
+    private unowned let canvas: Canvas
+    private let rainInk: Int, rainDarkInk: Int, snowInk: Int, iceInk: Int
+    private let boltInk: Int, cloudInk: Int, cloudDarkInk: Int
+
+    // Eased toward the real weather so changes fade in and out.
+    private(set) var cover = 0.0      // how gray the sky is
+    private(set) var gale = 0.0       // extra sideways wind for the scene
+    private(set) var snowLevel = 0.0  // how much snow has settled
+    private var rain = 0.0
+    private var snow = 0.0
+    private var storm = 0.0
+    private var time = 0.0
+
+    private var drops: [Drop] = []
+    private var flakes: [Flake] = []
+    private var splashes: [(x: Int, life: Double)] = []
+    private var bolt: [BoltCell] = []
+    private var boltMaxStage = 0
+    private var boltAge: Double?
+    private var rumbled = false
+    private var rumble = 0.0
+    private var strikeIn = Double.random(in: 2...5)
+
+    init(_ canvas: Canvas) {
+        self.canvas = canvas
+        let base = canvas.inks.count
+        canvas.inks += [rgb(0x9CC3E6), rgb(0x6F93BD), rgb(0xFFFFFF), rgb(0xBFE0FF),
+                        rgb(0xFFF7C2), rgb(0x8C95AB), rgb(0x5E667D)]
+        rainInk = base
+        rainDarkInk = base + 1
+        snowInk = base + 2
+        iceInk = base + 3
+        boltInk = base + 4
+        cloudInk = base + 5
+        cloudDarkInk = base + 6
+        let area = canvas.cols * canvas.rows
+        drops = (0..<max(30, area / 16)).map { _ in
+            Drop(x: .random(in: 0..<Double(canvas.cols)), y: .random(in: -6..<Double(canvas.rows)),
+                 speed: .random(in: 14...22), length: .random(in: 2...5))
+        }
+        flakes = (0..<max(30, area / 22)).map { _ in
+            Flake(x: .random(in: 0..<Double(canvas.cols)), y: .random(in: 0..<Double(canvas.rows)),
+                  speed: .random(in: 2...4.5), phase: .random(in: 0...6.28))
+        }
+    }
+
+    // MARK: per frame
+
+    func update(_ dt: Double) {
+        time += dt
+        let w = WeatherService.shared.current
+        let k = min(1, dt * 0.5)
+        rain += (w.rain - rain) * k
+        snow += (w.snow - snow) * k
+        cover += (max(w.cloud, w.rain, w.snow, w.thunder ? 1 : 0) - cover) * k
+        storm += ((w.thunder ? 1 : 0) - storm) * k
+        gale += (w.wind * 1.4 - gale) * k
+        snowLevel = WeatherService.shared.snowLevel
+        canvas.gloom = min(1, max(cover * 0.45, rain * 0.7, snow * 0.5, storm * 0.9))
+
+        if storm > 0.5 {
+            strikeIn -= dt
+            if strikeIn <= 0 {
+                makeBolt()
+                boltAge = 0
+                rumbled = false
+                strikeIn = .random(in: 3...9)
+            }
+        }
+        if let age = boltAge {
+            let now = age + dt
+            canvas.flash = flashAmount(now)
+            // The rumble arrives a moment after the light.
+            if now > 0.8 && !rumbled {
+                rumbled = true
+                rumble = 0.9
+            }
+            boltAge = now < 1.2 ? now : nil
+        } else {
+            canvas.flash = 0
+        }
+        rumble = max(0, rumble - dt)
+    }
+
+    // Gray cloud along the top that sits behind the scenery.
+    func drawOvercast(_ c: Canvas) {
+        guard cover > 0.25 else { return }
+        let deepest = max(2, min(7, c.rows / 5))
+        for x in 0..<c.cols {
+            let d = Double(x)
+            let wobble = 0.55 + 0.25 * sin(d * 0.09 + time * 0.07) + 0.2 * sin(d * 0.23 - time * 0.11)
+            let depth = Int((Double(deepest) * cover * wobble).rounded())
+            guard depth >= 1 else { continue }
+            for y in 1...depth {
+                let i = y * c.cols + x
+                guard c.chars[i] == 32 else { continue }
+                let n = cellNoise(x, y)
+                c.chars[i] = y == depth ? UInt8(ascii: "~") : (n % 4 == 0 ? UInt8(ascii: "(") : (n % 4 == 1 ? UInt8(ascii: ")") : UInt8(ascii: ":")))
+                c.colors[i] = UInt8((n / 4) % 2 == 0 ? cloudInk : cloudDarkInk)
+            }
+        }
+    }
+
+    // Snow settles on the top of everything the scene has drawn so far, and
+    // clings to the surfaces themselves. `accepts` says which colors count as
+    // scenery, so clouds, stars and creatures stay clean.
+    func settleSnow(_ c: Canvas, accepts: [Bool]) {
+        let level = snowLevel
+        guard level > 0.03 else { return }
+        for y in 2..<c.rows {
+            for x in 0..<c.cols {
+                let i = y * c.cols + x
+                guard c.chars[i] != 32, accepts[Int(c.colors[i])] else { continue }
+                let n = Double(cellNoise(x, y, 5) % 1000) / 1000
+                if c.chars[i - c.cols] == 32 && n < level {
+                    c.chars[i - c.cols] = UInt8(ascii: level > 0.6 && n < level * 0.6 ? "~" : ".")
+                    c.colors[i - c.cols] = UInt8(n < level * 0.5 ? snowInk : iceInk)
+                }
+                if Double(cellNoise(x, y, 9) % 1000) / 1000 < level * 0.5 {
+                    c.colors[i] = UInt8(cellNoise(x, y, 3) % 3 == 0 ? iceInk : snowInk)
+                }
+            }
+        }
+    }
+
+    // Rain, snow and lightning go on top. `skip` marks cells to leave alone.
+    func drawPrecipitation(_ c: Canvas, skip: [Bool]?, dt: Double) {
+        let cols = Double(c.cols), rows = Double(c.rows)
+        let drift = 4 + gale * 9
+
+        if rain > 0.02 {
+            for i in 0..<Int(Double(drops.count) * rain) {
+                drops[i].x += drift * dt
+                drops[i].y += drops[i].speed * dt
+                if drops[i].x >= cols { drops[i].x -= cols }
+                if drops[i].x < 0 { drops[i].x += cols }
+                if drops[i].y > rows + Double(drops[i].length) {
+                    drops[i].y = -Double(drops[i].length)
+                    drops[i].x = .random(in: 0..<cols)
+                    if splashes.count < 40 && Bool.random() {
+                        splashes.append((x: Int.random(in: 0..<c.cols), life: 0.25))
+                    }
+                }
+                let d = drops[i]
+                let lean = drift / d.speed
+                for tail in 0..<d.length {
+                    let x = Int(d.x - lean * Double(tail)), y = Int(d.y - Double(tail))
+                    guard x >= 0, x < c.cols, y >= 1, y < c.rows, skip?[y * c.cols + x] != true else { continue }
+                    let slash: Character = lean > 0.25 ? "\\" : (lean < -0.25 ? "/" : "|")
+                    c.put(x, y, tail == 0 ? "'" : (tail == d.length - 1 ? "." : slash),
+                          tail == 0 ? rainInk : rainDarkInk)
+                }
+            }
+        }
+        for i in splashes.indices { splashes[i].life -= dt }
+        splashes.removeAll { $0.life <= 0 }
+        for s in splashes where skip?[(c.rows - 2) * c.cols + s.x] != true {
+            c.put(s.x, c.rows - 2, "o", rainInk)
+        }
+
+        if snow > 0.02 {
+            for i in 0..<Int(Double(flakes.count) * snow) {
+                flakes[i].y += flakes[i].speed * dt
+                flakes[i].x += (gale * 4 + sin(time * 0.9 + flakes[i].phase) * 1.5) * dt
+                if flakes[i].x >= cols { flakes[i].x -= cols }
+                if flakes[i].x < 0 { flakes[i].x += cols }
+                if flakes[i].y >= rows - 1 {
+                    flakes[i].y = 0
+                    flakes[i].x = .random(in: 0..<cols)
+                }
+                let f = flakes[i]
+                let x = Int(f.x), y = Int(f.y)
+                guard y >= 1, skip?[y * c.cols + x] != true else { continue }
+                let shape: Character = f.speed > 3.6 ? "*" : (sin(time * 2 + f.phase) > 0.4 ? "+" : ".")
+                c.put(x, y, shape, f.phase > 3.2 ? snowInk : iceInk)
+            }
+        }
+
+        if let age = boltAge, age < 0.6 {
+            let shown = Int(Double(boltMaxStage) * min(1, age / 0.12))
+            for cell in bolt where cell.stage <= shown && cell.y < c.rows &&
+                skip?[cell.y * c.cols + cell.x] != true {
+                c.put(cell.x, cell.y, cell.char, boltInk)
+            }
+        }
+
+        // The rumble shakes the whole picture sideways for a moment.
+        if rumble > 0 && Int(time * 20) % 2 == 0 {
+            let shift = rumble > 0.4 ? 1 : -1
+            for y in 0..<c.rows {
+                let row = y * c.cols
+                if shift > 0 {
+                    for x in stride(from: c.cols - 1, to: 0, by: -1) {
+                        c.chars[row + x] = c.chars[row + x - 1]
+                        c.colors[row + x] = c.colors[row + x - 1]
+                    }
+                    c.chars[row] = 32
+                } else {
+                    for x in 0..<(c.cols - 1) {
+                        c.chars[row + x] = c.chars[row + x + 1]
+                        c.colors[row + x] = c.colors[row + x + 1]
+                    }
+                    c.chars[row + c.cols - 1] = 32
+                }
+            }
+        }
+    }
+
+    // Two quick flickers, then a fade.
+    private func flashAmount(_ age: Double) -> Double {
+        switch age {
+        case ..<0.07: return 1
+        case ..<0.13: return 0.2
+        case ..<0.22: return 0.85
+        default: return 0.85 * exp(-(age - 0.22) * 7)
+        }
+    }
+
+    private func makeBolt() {
+        bolt.removeAll(keepingCapacity: true)
+        let cols = canvas.cols, rows = canvas.rows
+        var x = Int.random(in: (cols / 4)..<max(cols / 4 + 1, cols * 3 / 4))
+        let shortest = max(6, rows * 2 / 3)
+        let length = min(rows - 3, Int.random(in: shortest...max(shortest, rows - 4)))
+        for offset in 0..<length {
+            let before = x
+            x = min(cols - 1, max(0, x + Int.random(in: -2...2)))
+            bolt.append(BoltCell(x: x, y: 1 + offset, stage: offset,
+                                 char: x > before ? "\\" : (x < before ? "/" : "|")))
+        }
+        for (n, index) in [length / 3, length * 2 / 3].enumerated() where index < bolt.count {
+            let root = bolt[index]
+            let dir = n == 0 ? 1 : -1
+            for offset in 1...Int.random(in: 4...8) {
+                let fx = root.x + dir * offset
+                guard fx >= 0, fx < cols else { break }
+                bolt.append(BoltCell(x: fx, y: root.y + offset / 2, stage: index + offset,
+                                     char: offset % 2 == 0 ? "|" : (dir > 0 ? "\\" : "/")))
+            }
+        }
+        boltMaxStage = bolt.map(\.stage).max() ?? 0
+    }
+}
+
 // MARK: - Garden
 
 final class Garden: Canvas {
@@ -318,6 +916,9 @@ final class Garden: Canvas {
     private var meteor: Spark?
     private var theme = Theme.auto
     private(set) var mode = Theme.night    // the sky being shown now
+    private var fx: WeatherFX!
+    // Colors of the scenery that snow can settle on: greens, hills and flower heads.
+    private static let snowy: [Bool] = (0..<256).map { ($0 <= 11 && $0 != 6) || $0 == 16 || $0 == 17 }
 
     override func apply(option: String, animated: Bool) {
         theme = Theme(rawValue: option) ?? .auto
@@ -325,6 +926,7 @@ final class Garden: Canvas {
 
     override init(cols: Int, rows: Int) {
         super.init(cols: cols, rows: rows)
+        fx = WeatherFX(self)
         plant()
     }
 
@@ -369,27 +971,32 @@ final class Garden: Canvas {
         // Every 14 seconds a gust sweeps from left to right.
         let front = time.truncatingRemainder(dividingBy: 14) * Double(cols) / 5 - 20
         let distance = (x - front) / 14
-        return breeze + 1.4 * exp(-distance * distance)
+        return breeze + 1.4 * exp(-distance * distance) + fx.gale
     }
 
     override func step(_ dt: Double) {
         time += dt
         clear()
         mode = theme.resolved
+        fx.update(dt)
         drawSky(dt, mode)
+        fx.drawOvercast(self)
         drawMeteor(dt, mode)
         drawBirds(dt, mode)
         drawHills()
         drawFlowers(dt)
         drawGrass()
+        fx.settleSnow(self, accepts: Garden.snowy)
         drawRabbit(dt)
         drawCreatures(dt, mode)
         drawBees(dt, mode)
         drawShed(dt)
+        fx.drawPrecipitation(self, skip: nil, dt: dt)
     }
 
     private func drawSky(_ dt: Double, _ mode: Theme) {
-        if mode != .day {
+        let skyOpen = fx.cover < 0.5      // sun, moon and stars hide behind weather
+        if mode != .day && skyOpen {
             for s in stars {
                 let glow = sin(time * s.speed + s.phase)
                 if glow > -0.6 {
@@ -402,7 +1009,9 @@ final class Garden: Canvas {
         let orb = mode == .night
             ? ["  _..  ", " /  /  ", "|  |   ", " \\  \\_ ", "  '--' "]
             : [" \\ | / ", "  .-.  ", "-(   )-", "  '-'  ", " / | \\ "]
-        for (i, line) in orb.enumerated() { text(cols * 4 / 5, 3 + i, line, 14) }
+        if skyOpen {
+            for (i, line) in orb.enumerated() { text(cols * 4 / 5, 3 + i, line, 14) }
+        }
 
         let cloud = ["    .--.     ", " .-(    ).-. ", "(___.__)____)"]
         for i in clouds.indices {
@@ -500,7 +1109,7 @@ final class Garden: Canvas {
     }
 
     private func drawBees(_ dt: Double, _ mode: Theme) {
-        guard mode != .night, !blooms.isEmpty else { return }
+        guard mode != .night, fx.cover < 0.4, !blooms.isEmpty else { return }
         for i in bees.indices {
             // Each bee circles one bloom, then moves on to another.
             let visit = Int((time + bees[i].phase * 3) / 9)
@@ -518,7 +1127,7 @@ final class Garden: Canvas {
     }
 
     private func drawBirds(_ dt: Double, _ mode: Theme) {
-        guard mode != .night else { return }
+        guard mode != .night, fx.cover < 0.5 else { return }
         for i in birds.indices {
             birds[i].x += birds[i].speed * dt
             if birds[i].x > Double(cols) + 30 { birds[i].x -= Double(cols) + 60 }
@@ -555,7 +1164,7 @@ final class Garden: Canvas {
     }
 
     private func drawMeteor(_ dt: Double, _ mode: Theme) {
-        guard mode != .day else { return }
+        guard mode != .day, fx.cover < 0.5 else { return }
         if var m = meteor {
             m.x += m.vx * dt
             m.y += m.vy * dt
@@ -598,7 +1207,9 @@ final class Garden: Canvas {
             put(Int(petals[i].x), Int(petals[i].y), shape, petals[i].color)
         }
 
-        if mode == .night {
+        if fx.cover >= 0.5 {
+            // Fireflies and butterflies stay out of the rain.
+        } else if mode == .night {
             for i in fireflies.indices {
                 let p = fireflies[i].phase
                 fireflies[i].x += sin(time * 0.7 + p) * fireflies[i].speed * dt * 3
@@ -1300,7 +1911,17 @@ final class JapaneseLandscape: Canvas {
 
     private var theme = Theme.auto
     private(set) var mode = Theme.night
-    private var tinted: Theme?
+    private var tintedDay: Bool?
+    private var fx: WeatherFX!
+    private static let snowy: [Bool] = {
+        var table = [Bool](repeating: false, count: 256)
+        for i in 0...11 where i != 6 { table[i] = true }
+        table[16] = true
+        table[17] = true
+        for ink in [Ink.roof, Ink.roofEdge, Ink.wood, Ink.woodLight, Ink.plaster,
+                    Ink.trunk, Ink.stone, Ink.path, Ink.blossom] { table[ink] = true }
+        return table
+    }()
     private var time = 0.0
 
     // Everything that never moves is drawn once into these.
@@ -1331,23 +1952,23 @@ final class JapaneseLandscape: Canvas {
             rgb(0xFF9F45), rgb(0xFFE08A), rgb(0xFFD27A), rgb(0xFFAE55), rgb(0x6B4533),
             rgb(0x9AA0A6), rgb(0xC9B48F), rgb(0xFFA8C8)
         ])
+        fx = WeatherFX(self)
         plant()
     }
 
     override func apply(option: String, animated: Bool) {
         theme = Theme(rawValue: option) ?? .auto
         mode = theme.resolved
-        tint(mode)
+        tint(day: mode == .day && fx.cover < 0.5)
     }
 
-    // Windows and lanterns look pale by day and glow once it darkens.
-    private func tint(_ m: Theme) {
-        let day = m == .day
+    // Windows and lanterns look pale by day and glow once it darkens or the sky turns gray.
+    private func tint(day: Bool) {
         inks[Ink.window] = rgb(day ? 0xF3E7C8 : 0xFFD27A)
         inks[Ink.windowAlt] = rgb(day ? 0xD9CBA6 : 0xFFAE55)
         inks[Ink.lantern] = rgb(day ? 0xE0713A : 0xFF9F45)
         inks[Ink.lanternHi] = rgb(day ? 0xF2A65A : 0xFFE08A)
-        tinted = m
+        tintedDay = day
     }
 
     private func noise(_ x: Int, _ y: Int, _ salt: Int = 0) -> Int {
@@ -1646,11 +2267,15 @@ final class JapaneseLandscape: Canvas {
     override func step(_ dt: Double) {
         time += dt
         mode = theme.resolved
-        if tinted != mode { tint(mode) }
+        fx.update(dt)
+        let bright = mode == .day && fx.cover < 0.5
+        if tintedDay != bright { tint(day: bright) }
         chars = baseChars
         colors = baseColors
+        fx.settleSnow(self, accepts: JapaneseLandscape.snowy)
 
         drawSky(dt)
+        fx.drawOvercast(self)
         for g in glows {
             let c = UInt8(sin(time * 0.9 + g.phase) > 0.55 ? Ink.windowAlt : Ink.window)
             for i in g.cells { colors[i] = c }
@@ -1666,7 +2291,7 @@ final class JapaneseLandscape: Canvas {
             chars[s.index] = UInt8(ascii: "*")
             colors[s.index] = 6
         }
-        if mode != .day {
+        if mode != .day && fx.cover < 0.5 {
             for f in flies where sin(time * 2 + f.phase) > -0.2 {
                 let x = f.x + sin(time * f.speed + f.phase) * 4
                 let y = f.y + sin(time * f.speed * 1.3 + f.phase * 2) * 1.5
@@ -1674,6 +2299,7 @@ final class JapaneseLandscape: Canvas {
             }
         }
         drawPetals(dt)
+        fx.drawPrecipitation(self, skip: solid, dt: dt)
     }
 
     // Only fills cells the scenery left empty, so the sky stays behind everything.
@@ -1683,6 +2309,7 @@ final class JapaneseLandscape: Canvas {
     }
 
     private func drawSky(_ dt: Double) {
+        let skyOpen = fx.cover < 0.5      // sun, moon and stars hide behind weather
         let ox = Int(Double(cols) * 0.68) - 2
         let orb: [String]
         let orbColor: Int
@@ -1697,14 +2324,14 @@ final class JapaneseLandscape: Canvas {
             orb = [" .-. ", "( o )", " '-' "]
             orbColor = 14
         }
-        for (j, line) in orb.enumerated() {
+        for (j, line) in orb.enumerated() where skyOpen {
             var column = ox
             for c in line {
                 if c != " " { skyPut(column, 2 + j, c, orbColor) }
                 column += 1
             }
         }
-        if mode != .day {
+        if mode != .day && skyOpen {
             for (i, s) in stars.enumerated() where mode == .night || i % 2 == 0 {
                 let g = sin(time * s.speed + s.phase)
                 if g > -0.5 {
@@ -2570,6 +3197,7 @@ final class WallpaperView: NSView {
     private let glyphView: GlyphView
     private let backdrop = BackdropView()
     private var shownSky: Theme?
+    private var shownMood = -1
 
     init(frame: NSRect, topInset: CGFloat, wallpaper: Wallpaper, option: String, still: Bool) {
         self.topInset = topInset
@@ -2621,6 +3249,7 @@ final class WallpaperView: NSView {
         canvas.apply(option: option, animated: false)
         glyphView.canvas = canvas
         shownSky = nil
+        shownMood = -1
         if still { warmUp() }
         tick(0)
     }
@@ -2631,6 +3260,12 @@ final class WallpaperView: NSView {
         for _ in 0..<28 { canvas.step(0.5) }
     }
 
+    // Lets a paused picture catch up with the current weather.
+    func refreshWeather() {
+        for _ in 0..<12 { canvas.step(0.5) }
+        tick(0)
+    }
+
     func tick(_ dt: Double) {
         canvas.step(dt)
         updateBackdrop()
@@ -2639,10 +3274,28 @@ final class WallpaperView: NSView {
 
     private func updateBackdrop() {
         let sky = (canvas as? Garden)?.mode ?? (canvas as? JapaneseLandscape)?.mode ?? .auto
-        guard sky != shownSky else { return }
+        let mood = Int((canvas.gloom * 20).rounded()) * 16 + Int((canvas.flash * 10).rounded())
+        guard sky != shownSky || mood != shownMood else { return }
         shownSky = sky
+        shownMood = mood
         let black = rgb(0x000000)
-        let colors = sky == .auto ? (top: black, bottom: black) : sky.sky
+        var colors = sky == .auto ? (top: black, bottom: black) : sky.sky
+        if sky != .auto {
+            // Storm light: drained of color, then pushed toward white by lightning.
+            func stormy(_ c: CGColor) -> CGColor {
+                let p = c.components ?? [0, 0, 0, 1]
+                let l = 0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2]
+                let g = canvas.gloom, f = canvas.flash * 0.65
+                func channel(_ v: CGFloat, _ gray: CGFloat, _ white: CGFloat) -> CGFloat {
+                    let drained = v + (gray - v) * g
+                    return drained + (white - drained) * f
+                }
+                return CGColor(srgbRed: channel(p[0], l * 0.85 + 0.02, 0.86),
+                               green: channel(p[1], l * 0.88 + 0.03, 0.90),
+                               blue: channel(p[2], l * 0.95 + 0.05, 1.0), alpha: 1)
+            }
+            colors = (top: stormy(colors.top), bottom: stormy(colors.bottom))
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         backdrop.gradient.colors = [colors.bottom, colors.top, colors.top]
@@ -2705,6 +3358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lowPowerItem: NSMenuItem!
     private var coveredItem: NSMenuItem!
     private var wallpaperItems: [Wallpaper: NSMenuItem] = [:]
+    private var weatherModeItems: [WeatherMode: NSMenuItem] = [:]
+    private var weatherStatusItem: NSMenuItem!
     private var optionsItem: NSMenuItem!
     private let updater = Updater()
     private var autoUpdateItem: NSMenuItem!
@@ -2800,6 +3455,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             RunLoop.main.add(t, forMode: .common)
             timer = t
         }
+        // Weather is only fetched while a weather wallpaper is animating.
+        WeatherService.shared.setActive(wallpaper.usesWeather && timer != nil)
     }
 
     private func refreshCoverage() {
@@ -2891,6 +3548,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateOptionsMenu()
         menu.addItem(.separator())
 
+        let weatherItem = NSMenuItem(title: "Weather", action: nil, keyEquivalent: "")
+        let weatherMenu = NSMenu()
+        weatherMenu.autoenablesItems = false
+        for m in WeatherMode.allCases {
+            let item = NSMenuItem(title: m.rawValue, action: #selector(pickWeatherMode(_:)), keyEquivalent: "")
+            item.target = self
+            weatherMenu.addItem(item)
+            weatherModeItems[m] = item
+            if m == .off { weatherMenu.addItem(.separator()) }
+        }
+        weatherMenu.addItem(.separator())
+        weatherStatusItem = NSMenuItem(title: WeatherService.shared.summary, action: nil, keyEquivalent: "")
+        weatherStatusItem.isEnabled = false
+        weatherMenu.addItem(weatherStatusItem)
+        let cityItem = NSMenuItem(title: "Set City...", action: #selector(setWeatherCity), keyEquivalent: "")
+        cityItem.target = self
+        weatherMenu.addItem(cityItem)
+        let locationItem = NSMenuItem(title: "Use My Location", action: #selector(useMyLocation), keyEquivalent: "")
+        locationItem.target = self
+        weatherMenu.addItem(locationItem)
+        weatherItem.submenu = weatherMenu
+        menu.addItem(weatherItem)
+        updateWeatherMenu()
+        menu.addItem(.separator())
+
         pauseItem = add("Pause", #selector(togglePause), "p")
         _ = add("Restart Animation", #selector(regrow), "r")
         lowPowerItem = add("Pause in Low Power Mode", #selector(toggleLowPower))
@@ -2928,6 +3610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // The setting can also be changed in System Settings, so re-read it each time.
     func menuNeedsUpdate(_ menu: NSMenu) {
         updateLoginItem()
+        updateWeatherMenu()
         prereleaseItem.isEnabled = !updater.isBusy
         prereleaseItem.state = updater.includePrereleases ? .on : .off
         updateUsageVisibility()
@@ -3063,6 +3746,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updater.check(userInitiated: true)
     }
 
+    private func updateWeatherMenu() {
+        let service = WeatherService.shared
+        for (m, item) in weatherModeItems { item.state = m == service.mode ? .on : .off }
+        weatherStatusItem?.title = service.mode == .live ? service.summary : "Weather: showing \(service.mode.rawValue)"
+    }
+
+    // Paused pictures only change when asked, so catch them up.
+    private func refreshStillWeather() {
+        for window in windows where isStill(window) {
+            guard let view = window.contentView as? WallpaperView, view.wallpaper.usesWeather else { continue }
+            view.refreshWeather()
+        }
+    }
+
+    @objc private func pickWeatherMode(_ sender: NSMenuItem) {
+        guard let picked = WeatherMode(rawValue: sender.title) else { return }
+        WeatherService.shared.mode = picked
+        updateWeatherMenu()
+        refreshStillWeather()
+    }
+
+    @objc private func setWeatherCity() {
+        let alert = NSAlert()
+        alert.messageText = "Set City"
+        alert.informativeText = "Weather is shown for this city instead of your location. Example: Stockholm"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = WeatherService.shared.cityName ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Set")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let query = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        WeatherService.shared.setCity(query) { [weak self] found in
+            if !found { self?.showAlert("City not found", "Try the name of a larger city nearby.") }
+            self?.updateWeatherMenu()
+        }
+    }
+
+    @objc private func useMyLocation() {
+        WeatherService.shared.useMyLocation()
+        updateWeatherMenu()
+    }
+
     @objc private func regrow() {
         for window in windows {
             (window.contentView as? WallpaperView)?.restart(still: isStill(window))
@@ -3081,6 +3810,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (window.contentView as? WallpaperView)?.show(picked, option: picked.savedOption,
                                                         still: isStill(window))
         }
+        updateAnimationTimer()
     }
 
     @objc private func pickOption(_ sender: NSMenuItem) {

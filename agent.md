@@ -91,6 +91,8 @@ Drawing order matters: later calls overwrite earlier ones. To erase a cell, writ
 ## Wallpapers
 
 ### Garden
+- `WeatherFX` adds overcast, wind, rain, snow, settled snow and lightning to Garden and Japanese Landscape. Weather is off by default; preview modes work without networking.
+- Opt-in live weather uses Open-Meteo, with a saved city or an IP-based approximate location from ipwho.is (ipapi.co fallback). Fetching runs only while a weather wallpaper is animating; in-flight requests may finish after pausing.
 - `step` draws back to front: sky, meteor, birds, hills, flowers, grass, rabbit, petals with butterflies or fireflies, bees, then shed petals.
 - `Flower.growth` below 0 means not sprouted. It passes through stem, bud and open head. After `life` seconds fully grown, `wilt` sheds petals and reseeds it.
 - `wind(x)` is a gentle breeze plus a gust that sweeps across every 14 seconds.
@@ -146,6 +148,8 @@ Settings are in `UserDefaults`.
 | `stormColor` | String | Rainstorm color set |
 | `landscapeSky` | String | Japanese Landscape sky |
 | `starColor` | String | Starry Sky color set |
+| `weatherMode` | String | Weather mode; off by default |
+| `weatherCityName`, `weatherCityLat`, `weatherCityLon` | String, numbers | Selected city for live weather |
 | `saturnColor` | String | Saturn palette |
 | `mercuryLook`, `venusLook`, `earthLook`, `marsLook`, `jupiterLook`, `uranusLook`, `neptuneLook` | String | Planet look |
 | `hiddenMenuWallpapers` | String array | Wallpapers hidden from the menu when the optional panel is included |

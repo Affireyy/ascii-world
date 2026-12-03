@@ -116,6 +116,7 @@ bar; all remain available in the browser, even if none are shown in the menu.
 |---|---|
 | Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky / Mercury / Venus / Earth / Mars / Jupiter / Saturn / Uranus / Neptune | Switches wallpaper |
 | Wallpaper Options | Shows settings for the selected wallpaper, including skies and color palettes |
+| Weather | Controls weather effects for Garden and Japanese Landscape |
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Restarts the current wallpaper's animation |
 | Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |
@@ -128,6 +129,14 @@ bar; all remain available in the browser, even if none are shown in the menu.
 | Quit Ascii World | Closes the app and reveals your normal wallpaper |
 
 Your wallpaper, each wallpaper's option and the pause settings are saved.
+
+Weather is off by default. In **Weather**, choose a rain, thunderstorm or snow
+preview, or opt in to live weather. Live weather uses an approximate location
+from your IP address (via ipwho.is, with ipapi.co as a fallback), or a city you
+choose with **Set City...**. The selected location is sent to Open-Meteo for
+weather data; city searches also use Open-Meteo. Weather is refreshed roughly
+every 15 minutes while a weather wallpaper is animating. **Use My Location**
+clears the saved city and enables live weather.
 
 To build without the gallery and restore all wallpapers to the menu bar, run
 `GUI=0 bash build.sh`. This omits the separate control panel;

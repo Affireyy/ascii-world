@@ -39,6 +39,88 @@ func checkJapaneseLandscape() {
         require(landscape.mode == .night, "Restart must preserve the selected sky")
     }
 
+}
+
+func checkWeather() {
+        let service = WeatherService.shared
+        require(service.mode == .off, "Weather must be off by default")
+        let frozenRain = WeatherService.weather(code: 63, temperature: -2, cover: 0.9, speed: 20, direction: 270)
+        require(frozenRain.rain == 0 && frozenRain.snow > 0 && frozenRain.wind > 0,
+                "Below-freezing rain must become snow and a west wind must blow right")
+        let storm = WeatherService.weather(code: 95, temperature: 15, cover: 0.2, speed: 0, direction: 0)
+        require(storm.thunder && storm.rain > 0 && storm.cloud == 1, "Thunderstorm codes must produce a storm")
+        let clear = WeatherService.weather(code: 0, temperature: 20, cover: 0, speed: 0, direction: 0)
+        require(!clear.thunder && clear.rain == 0 && clear.snow == 0 && clear.cloud == 0,
+                "Clear weather must have no precipitation or overcast")
+
+        for mode in [WeatherMode.rain, .snow, .thunder] {
+            service.mode = mode
+            for wallpaper in [Wallpaper.garden, .japaneseLandscape] {
+                for (width, height) in [(20, 15), (150, 50)] {
+                    let scene = wallpaper.makeScene(cols: width, rows: height, aspect: 1.8)
+                    for _ in 0..<40 { scene.step(0.5) }
+                    require(scene.gloom > 0.3, "Weather must darken both garden skies")
+                    require(scene.chars.contains { $0 != 32 }, "Weather must leave the scene visible")
+                    require(scene.chars.allSatisfy { $0 < 128 }, "Weather must use ASCII")
+                    require(scene.colors.allSatisfy { Int($0) < scene.inks.count }, "Weather colors must be valid")
+                    let weatherBase = scene.inks.count - 7
+                    let precipitation = mode == .snow ? [weatherBase + 2, weatherBase + 3] : [weatherBase, weatherBase + 1]
+                    require(scene.chars.indices.contains { scene.chars[$0] != 32 && precipitation.contains(Int(scene.colors[$0])) },
+                            "Selected weather must draw precipitation")
+                }
+            }
+        }
+        service.mode = .off
+        let scene = Garden(cols: 150, rows: 50)
+        for _ in 0..<20 { scene.step(0.5) }
+        require(scene.gloom == 0 && scene.flash == 0, "Off mode must not add weather")
+}
+
+func checkWeatherRequests() {
+    let defaults = UserDefaults.standard
+    let keys = ["weatherMode", "weatherCityLat", "weatherCityLon", "weatherCityName"]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+        for (key, value) in zip(keys, saved) {
+            if let value = value { defaults.set(value, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+        }
+    }
+    for key in keys { defaults.removeObject(forKey: key) }
+    var requests: [(URL, ([String: Any]?) -> Void)] = []
+    let service = WeatherService { url, completion in requests.append((url, completion)) }
+    service.mode = .live
+    require(requests.isEmpty, "Inactive live weather must not make requests")
+    service.setActive(true)
+    require(requests.count == 1, "Live weather must start a location lookup")
+    var cityFound = false
+    service.setCity("A & B") { cityFound = $0 }
+    require(requests.count == 2, "Setting a city must request geocoding")
+    let query = URLComponents(url: requests[1].0, resolvingAgainstBaseURL: false)?.queryItems
+    require(query?.first(where: { $0.name == "name" })?.value == "A & B",
+            "City names must be encoded as a single query value")
+    requests[0].1(["latitude": 10, "longitude": 20, "city": "Old"])
+    require(requests.count == 2, "A stale location lookup must not trigger a forecast")
+    requests[1].1(["results": [["latitude": 30, "longitude": 40, "name": "New", "country": "Test"]]])
+    require(cityFound && requests.count == 3 && requests[2].0.host == "api.open-meteo.com",
+            "A selected city must trigger its forecast")
+    requests[2].1(["current": ["temperature_2m": 10, "weather_code": 63, "cloud_cover": 90,
+                                "wind_speed_10m": 10, "wind_direction_10m": 270]])
+    require(service.current.rain > 0 && service.summary.contains("New"),
+            "A successful forecast must update the weather and location")
+    service.setActive(false)
+    service.setActive(true)
+    require(requests.count == 3, "Resuming must reuse a fresh forecast")
+    service.refresh(force: true)
+    require(requests.count == 4, "A forced refresh must request a forecast")
+    service.mode = .off
+    requests[3].1(["current": ["temperature_2m": 20, "weather_code": 0]])
+    require(service.current.rain == 0 && service.summary.contains("New"),
+            "A stale forecast must not update weather after switching off")
+    service.setActive(false)
+}
+
+func checkLandscapeView() {
     let view = WallpaperView(frame: NSRect(x: 0, y: 0, width: 800, height: 450),
                              topInset: 24, wallpaper: .japaneseLandscape,
                              option: Theme.day.rawValue, still: true)
@@ -125,6 +207,19 @@ private extension AppDelegate {
         defaults.removeObject(forKey: "includePrereleases")
         defaults.removeObject(forKey: "hiddenMenuWallpapers")
         buildMenu()
+        guard let weatherMenu = statusItem.menu?.item(withTitle: "Weather")?.submenu,
+              let rainItem = weatherModeItems[.rain], let offItem = weatherModeItems[.off] else {
+            fatalError("Weather menu must include its modes")
+        }
+        require(weatherMenu.item(withTitle: "Set City...") != nil &&
+                weatherMenu.item(withTitle: "Use My Location") != nil,
+                "Weather menu must provide location controls")
+        pickWeatherMode(rainItem)
+        require(WeatherService.shared.mode == .rain && rainItem.state == .on,
+                "Weather menu must persist and check the selected mode")
+        pickWeatherMode(offItem)
+        require(WeatherService.shared.mode == .off && offItem.state == .on,
+                "Weather menu must allow turning weather off")
         #if CONTROL_PANEL
         let desktopSize = CGSize(width: 1470, height: 956)
         let previewView = PreviewSceneView(wallpaper: .garden, desktopSize: desktopSize, topInset: 38)
@@ -257,6 +352,19 @@ private extension AppDelegate {
 }
 
 _ = NSApplication.shared
+let previousWeatherMode = UserDefaults.standard.object(forKey: "weatherMode")
+UserDefaults.standard.removeObject(forKey: "weatherMode")
+checkWeather()
+checkWeatherRequests()
+// Keep the remaining checks offline regardless of the user's saved preference.
+UserDefaults.standard.set(WeatherMode.off.rawValue, forKey: "weatherMode")
+defer {
+    if let previousWeatherMode = previousWeatherMode {
+        UserDefaults.standard.set(previousWeatherMode, forKey: "weatherMode")
+    } else {
+        UserDefaults.standard.removeObject(forKey: "weatherMode")
+    }
+}
 let area = CGRect(x: -1600, y: 100, width: 1600, height: 900)
 let otherPID: pid_t = 999
 require(coversScreen(windowInfo(area), visible: area, ownPID: otherPID), "Full coverage should pause")
@@ -287,6 +395,7 @@ require(usageEnd.cpuPercent(since: usageStart) == 150,
 require(usageStart.cpuPercent(since: usageEnd) == nil,
         "Invalid samples must not produce a CPU rate")
 checkJapaneseLandscape()
+checkLandscapeView()
 for (width, height) in [(20, 15), (50, 80), (150, 50), (300, 20)] {
     let scene = Wallpaper.starrySky.makeScene(cols: width, rows: height, aspect: 1.8)
     guard let sky = scene as? StarrySky else { fatalError("Wrong starry sky scene") }
