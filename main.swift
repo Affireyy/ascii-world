@@ -3360,6 +3360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var wallpaperItems: [Wallpaper: NSMenuItem] = [:]
     private var weatherModeItems: [WeatherMode: NSMenuItem] = [:]
     private var weatherStatusItem: NSMenuItem!
+    private var weatherItem: NSMenuItem!
     private var optionsItem: NSMenuItem!
     private let updater = Updater()
     private var autoUpdateItem: NSMenuItem!
@@ -3545,10 +3546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         optionsItem.submenu = NSMenu()
         optionsItem.submenu?.autoenablesItems = false
         menu.addItem(optionsItem)
-        updateOptionsMenu()
-        menu.addItem(.separator())
-
-        let weatherItem = NSMenuItem(title: "Weather", action: nil, keyEquivalent: "")
+        weatherItem = NSMenuItem(title: "Weather", action: nil, keyEquivalent: "")
         let weatherMenu = NSMenu()
         weatherMenu.autoenablesItems = false
         for m in WeatherMode.allCases {
@@ -3569,8 +3567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         locationItem.target = self
         weatherMenu.addItem(locationItem)
         weatherItem.submenu = weatherMenu
-        menu.addItem(weatherItem)
-        updateWeatherMenu()
+        updateOptionsMenu()
         menu.addItem(.separator())
 
         pauseItem = add("Pause", #selector(togglePause), "p")
@@ -3833,6 +3830,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.representedObject = wallpaper.rawValue
             item.state = option == wallpaper.savedOption ? .on : .off
             submenu.addItem(item)
+        }
+        if wallpaper.usesWeather {
+            submenu.addItem(.separator())
+            submenu.addItem(weatherItem)
+            updateWeatherMenu()
         }
     }
 

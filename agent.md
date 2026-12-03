@@ -160,6 +160,7 @@ Settings are in `UserDefaults`.
 | `resumePaused` | Bool | One-time flag that keeps a manual pause across an update restart |
 
 Enum raw values are both menu titles and saved values. Renaming one resets that choice for users. The single **Wallpaper Options** submenu is rebuilt from the selected `Wallpaper.options`. The wallpaper handler matches items by title.
+For Garden and Japanese Landscape, it also contains a shared **Weather** submenu. The browser exposes its mode and location actions separately from the sky picker.
 
 When prereleases are enabled, the menu displays process CPU and physical memory footprint. CPU samples use one-core percentages and are refreshed only while the menu is open.
 

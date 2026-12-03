@@ -207,9 +207,11 @@ private extension AppDelegate {
         defaults.removeObject(forKey: "includePrereleases")
         defaults.removeObject(forKey: "hiddenMenuWallpapers")
         buildMenu()
-        guard let weatherMenu = statusItem.menu?.item(withTitle: "Weather")?.submenu,
+        pickWallpaper(wallpaperItems[.garden]!)
+        require(statusItem.menu?.item(withTitle: "Weather") == nil, "Weather must not be a top-level menu")
+        guard let weatherMenu = optionsItem.submenu?.item(withTitle: "Weather")?.submenu,
               let rainItem = weatherModeItems[.rain], let offItem = weatherModeItems[.off] else {
-            fatalError("Weather menu must include its modes")
+            fatalError("Garden options must include weather modes")
         }
         require(weatherMenu.item(withTitle: "Set City...") != nil &&
                 weatherMenu.item(withTitle: "Use My Location") != nil,
@@ -217,6 +219,13 @@ private extension AppDelegate {
         pickWeatherMode(rainItem)
         require(WeatherService.shared.mode == .rain && rainItem.state == .on,
                 "Weather menu must persist and check the selected mode")
+        pickWallpaper(wallpaperItems[.japaneseLandscape]!)
+        require(optionsItem.submenu?.item(withTitle: "Weather")?.submenu == weatherMenu && rainItem.state == .on,
+                "Both gardens must share the selected weather")
+        pickWallpaper(wallpaperItems[.bloom]!)
+        require(optionsItem.submenu?.item(withTitle: "Weather") == nil,
+                "Other wallpapers must not show weather options")
+        pickWallpaper(wallpaperItems[.garden]!)
         pickWeatherMode(offItem)
         require(WeatherService.shared.mode == .off && offItem.state == .on,
                 "Weather menu must allow turning weather off")
@@ -245,6 +254,14 @@ private extension AppDelegate {
         require((previewView.scene.canvas as? JapaneseLandscape)?.mode == .night,
                 "Preview must refresh when the saved option changes")
         guard let panel = controlPanel else { fatalError("Control panel must be installed") }
+        require(panel.options.map(\.title) == Wallpaper.garden.options &&
+                panel.weatherOptions.map(\.title) == WeatherMode.allCases.map(\.rawValue) &&
+                panel.weatherAction("setWeatherCity") != nil && panel.weatherAction("useMyLocation") != nil,
+                "Panel must show separate sky and weather controls for the selected garden")
+        panel.perform(panel.weatherOptions.first { $0.title == WeatherMode.snow.rawValue })
+        require(WeatherService.shared.mode == .snow && panel.weatherOptions.first { $0.state == .on }?.title == WeatherMode.snow.rawValue,
+                "Panel weather controls must dispatch the shared menu action")
+        panel.perform(panel.weatherOptions.first { $0.title == WeatherMode.off.rawValue })
         let initiallySelected = wallpaper
         panel.preview = .garden
         panel.advancePreview(-1)
@@ -267,6 +284,8 @@ private extension AppDelegate {
                 "Hidden wallpapers must be persisted")
         require(panel.options.map(\.title) == Wallpaper.starrySky.options,
                 "The panel must follow the selected wallpaper options")
+        require(panel.weatherOptions.isEmpty && panel.weatherStatus == nil,
+                "Panel weather controls must be hidden for other wallpapers")
         panel.perform(panel.options.last)
         require(Wallpaper.starrySky.savedOption == Wallpaper.starrySky.options.last,
                 "Panel options must use the existing menu action")
@@ -301,12 +320,15 @@ private extension AppDelegate {
         for choice in Wallpaper.allCases {
             pickWallpaper(wallpaperItems[choice]!)
             let submenu = optionsItem.submenu!
-            require(submenu.items.map(\.title) == choice.options, "Options must match the selected wallpaper")
+            let styleItems = Array(submenu.items.prefix(choice.options.count))
+            require(styleItems.map(\.title) == choice.options, "Options must match the selected wallpaper")
+            require((submenu.item(withTitle: "Weather") != nil) == choice.usesWeather,
+                    "Weather must appear only in the two garden option menus")
             require(wallpaperItems[choice]?.state == .on, "Selected wallpaper must be checked")
             let option = choice.options.last!
-            pickOption(submenu.items.last!)
+            pickOption(styleItems.last!)
             require(choice.savedOption == option, "Menu selection must persist its wallpaper option")
-            require(submenu.items.last?.state == .on, "Menu selection must update the checkmark")
+            require(submenu.items[choice.options.count - 1].state == .on, "Menu selection must update the checkmark")
             pickOption(submenu.items.first!)
             require(choice.savedOption == choice.options.first, "Menu option selection must update the model")
             require(submenu.items.first?.state == .on, "Menu option selection must update the checkmark")

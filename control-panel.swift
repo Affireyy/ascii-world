@@ -46,7 +46,25 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     var options: [NSMenuItem] {
-        menu.item(withTitle: "Wallpaper Options")?.submenu?.items ?? []
+        (menu.item(withTitle: "Wallpaper Options")?.submenu?.items ?? []).filter {
+            $0.action.map(NSStringFromSelector) == "pickOption:"
+        }
+    }
+
+    private var weatherMenu: NSMenu? {
+        menu.item(withTitle: "Wallpaper Options")?.submenu?.item(withTitle: "Weather")?.submenu
+    }
+
+    var weatherOptions: [NSMenuItem] {
+        (weatherMenu?.items ?? []).filter { $0.action.map(NSStringFromSelector) == "pickWeatherMode:" }
+    }
+
+    var weatherStatus: String? {
+        weatherMenu?.items.first { !$0.isSeparatorItem && !$0.isEnabled }?.title
+    }
+
+    func weatherAction(_ action: String) -> NSMenuItem? {
+        weatherMenu?.items.first { $0.action.map(NSStringFromSelector) == action }
     }
 
     func perform(_ item: NSMenuItem?) {
@@ -305,6 +323,23 @@ private struct ControlPanel: View {
                             set: { value in bridge.perform(bridge.options.first { $0.title == value }) }
                         )) {
                             ForEach(bridge.options, id: \.title) { option in Text(option.title).tag(option.title) }
+                        }
+                        if !bridge.weatherOptions.isEmpty {
+                            Picker("Weather", selection: Binding(
+                                get: { bridge.weatherOptions.first { $0.state == .on }?.title ?? "" },
+                                set: { value in bridge.perform(bridge.weatherOptions.first { $0.title == value }) }
+                            )) {
+                                ForEach(bridge.weatherOptions, id: \.title) { option in
+                                    Text(option.title).tag(option.title)
+                                }
+                            }
+                            if let status = bridge.weatherStatus {
+                                Text(status).font(.caption).foregroundStyle(.secondary)
+                            }
+                            HStack {
+                                Button("Set City...") { bridge.perform(bridge.weatherAction("setWeatherCity")) }
+                                Button("Use My Location") { bridge.perform(bridge.weatherAction("useMyLocation")) }
+                            }
                         }
                         HStack {
                             actionButton("Pause / Resume", "togglePause")
