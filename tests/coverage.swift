@@ -133,6 +133,19 @@ func checkWallpaperAppearance() {
 
     defaults.removeObject(forKey: "wallpaperAppearance")
     require(WallpaperAppearance.selected == .dark, "Existing installations must retain the dark appearance")
+    let pastel = rgb(0xBDE0FE).components!
+    let vibrantPastel = lightInk(rgb(0xBDE0FE)).components!
+    let oldSaturation = (pastel[2] - pastel[0]) / pastel[2]
+    let newSaturation = (vibrantPastel[2] - vibrantPastel[0]) / vibrantPastel[2]
+    require(newSaturation > oldSaturation * 1.4, "Light mode must make pastel colors more saturated")
+    let oldHue = (pastel[1] - pastel[0]) / (pastel[2] - pastel[0])
+    let newHue = (vibrantPastel[1] - vibrantPastel[0]) / (vibrantPastel[2] - vibrantPastel[0])
+    require(abs(oldHue - newHue) < 0.001, "Light mode must preserve the original hue")
+    let red = lightInk(rgb(0xFF5C8A)).components!
+    require(red[0] > 0.65, "Light mode must brighten saturated colors")
+    let gray = lightInk(rgb(0x999999)).components!
+    require(abs(gray[0] - gray[1]) < 0.001 && abs(gray[1] - gray[2]) < 0.001,
+            "Monochrome palettes must remain neutral")
     for wallpaper in Wallpaper.allCases {
         let view = WallpaperView(frame: NSRect(x: 0, y: 0, width: 800, height: 450),
                                  topInset: 24, wallpaper: wallpaper, option: wallpaper.options[0], still: true)

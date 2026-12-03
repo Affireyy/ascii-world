@@ -46,9 +46,30 @@ func lightInk(_ color: CGColor) -> CGColor {
     }
     let brightest = max(components[0], components[1], components[2])
     guard brightest > 0 else { return rgb(0x20242A) }
-    let scale = (0.12 + 0.40 * brightest) / brightest
-    return CGColor(srgbRed: components[0] * scale, green: components[1] * scale,
-                   blue: components[2] * scale, alpha: 1)
+    let darkest = min(components[0], components[1], components[2])
+    let spread = brightest - darkest
+    let brightness = 0.18 + 0.52 * brightest
+    let floor = brightness * (1 - min(1, 1.55 * spread / brightest))
+    func channel(_ component: CGFloat) -> CGFloat {
+        spread > 0 ? floor + (brightness - floor) * (component - darkest) / spread : brightness
+    }
+    let red = channel(components[0]), green = channel(components[1]), blue = channel(components[2])
+    func linear(_ value: CGFloat) -> CGFloat {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    func luminance(_ scale: CGFloat) -> CGFloat {
+        0.2126 * linear(red * scale) + 0.7152 * linear(green * scale) + 0.0722 * linear(blue * scale)
+    }
+    var low: CGFloat = 0, high: CGFloat = 1
+    if luminance(high) > 0.255 {
+        for _ in 0..<12 {
+            let mid = (low + high) / 2
+            if luminance(mid) <= 0.255 { low = mid } else { high = mid }
+        }
+    } else {
+        low = 1
+    }
+    return CGColor(srgbRed: red * low, green: green * low, blue: blue * low, alpha: 1)
 }
 
 enum Theme: String, CaseIterable {

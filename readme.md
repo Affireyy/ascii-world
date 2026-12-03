@@ -132,6 +132,7 @@ Your wallpaper, each wallpaper's option and the pause settings are saved.
 
 Appearance defaults to Dark to preserve the original look. Choose **System** to
 follow macOS appearance, or **Light** for a light background and adjusted colors.
+Light colors are brighter and more saturated while keeping contrast against the background.
 Garden and Japanese Landscape keep their own sky settings.
 
 Weather is off by default and shared by Garden and Japanese Landscape. With
