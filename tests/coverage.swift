@@ -120,6 +120,67 @@ func checkWeatherRequests() {
     service.setActive(false)
 }
 
+func checkWallpaperAppearance() {
+    let defaults = UserDefaults.standard
+    let previous = defaults.object(forKey: "wallpaperAppearance")
+    let appAppearance = NSApp.appearance
+    defer {
+        NSApp.appearance = appAppearance
+        if let previous = previous { defaults.set(previous, forKey: "wallpaperAppearance") }
+        else { defaults.removeObject(forKey: "wallpaperAppearance") }
+        NotificationCenter.default.post(name: .wallpaperAppearanceChanged, object: nil)
+    }
+
+    defaults.removeObject(forKey: "wallpaperAppearance")
+    require(WallpaperAppearance.selected == .dark, "Existing installations must retain the dark appearance")
+    for wallpaper in Wallpaper.allCases {
+        let view = WallpaperView(frame: NSRect(x: 0, y: 0, width: 800, height: 450),
+                                 topInset: 24, wallpaper: wallpaper, option: wallpaper.options[0], still: true)
+        let originalCanvas = view.canvas!
+        let originalInks = originalCanvas.inks
+        require(!originalCanvas.lightBackground, "Dark appearance must retain the original background")
+        defaults.set(WallpaperAppearance.light.rawValue, forKey: "wallpaperAppearance")
+        NotificationCenter.default.post(name: .wallpaperAppearanceChanged, object: nil)
+        require(view.canvas === originalCanvas && originalCanvas.lightBackground == !wallpaper.usesWeather,
+                "Appearance changes must preserve scenes and only affect black-background wallpapers")
+        require(originalCanvas.inks == originalInks, "Light appearance must not alter the scene palette")
+        if !wallpaper.usesWeather {
+            let background = view.backgroundComponents()
+            require(background != nil && background![0] > 0.9, "Light backgrounds must be bright")
+            for option in wallpaper.options {
+                originalCanvas.apply(option: option, animated: false)
+                originalCanvas.step(0)
+                for ink in originalCanvas.inks {
+                    let c = lightInk(ink).components!
+                    func linear(_ value: CGFloat) -> CGFloat {
+                        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+                    }
+                    let l = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2])
+                    require((0.91 + 0.05) / (l + 0.05) >= 3, "Light-mode colors must contrast with the background")
+                }
+            }
+            if wallpaper == .blackHole {
+                require(originalCanvas.colors.indices.contains {
+                    originalCanvas.chars[$0] != 32 && Int(originalCanvas.colors[$0]) == palette.count + 7
+                }, "The black hole shadow must remain visible on a light background")
+            }
+        }
+        defaults.set(WallpaperAppearance.dark.rawValue, forKey: "wallpaperAppearance")
+        NotificationCenter.default.post(name: .wallpaperAppearanceChanged, object: nil)
+        require(!originalCanvas.lightBackground, "Switching back must immediately restore the dark appearance")
+    }
+
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    defaults.set(WallpaperAppearance.system.rawValue, forKey: "wallpaperAppearance")
+    let view = WallpaperView(frame: NSRect(x: 0, y: 0, width: 800, height: 450),
+                             topInset: 24, wallpaper: .bloom, option: Wallpaper.bloom.options[0], still: true)
+    require(!view.canvas.lightBackground, "System mode must follow dark macOS appearance")
+    NSApp.appearance = NSAppearance(named: .aqua)
+    require(view.canvas.lightBackground, "System mode must respond to a light appearance while paused")
+    NSApp.appearance = NSAppearance(named: .darkAqua)
+    require(!view.canvas.lightBackground, "System mode must respond to a dark appearance while paused")
+}
+
 func checkLandscapeView() {
     let view = WallpaperView(frame: NSRect(x: 0, y: 0, width: 800, height: 450),
                              topInset: 24, wallpaper: .japaneseLandscape,
@@ -182,6 +243,11 @@ private extension JapaneseLandscape {
 }
 
 private extension WallpaperView {
+    func backgroundComponents() -> [CGFloat]? {
+        guard let color = backdrop.gradient.colors?.first else { return nil }
+        return (color as! CGColor).components
+    }
+
     func checkLandscapeSky(_ expected: Theme) {
         require((canvas as? JapaneseLandscape)?.mode == expected && shownSky == expected,
                 "Landscape and backdrop must use the chosen sky")
@@ -191,7 +257,7 @@ private extension WallpaperView {
 private extension AppDelegate {
     func checkMenuSettings() {
         let defaults = UserDefaults.standard
-        let keys = ["wallpaper", "includePrereleases", "hiddenMenuWallpapers"] + Wallpaper.allCases.map(\.defaultsKey)
+        let keys = ["wallpaper", "includePrereleases", "hiddenMenuWallpapers", "wallpaperAppearance"] + Wallpaper.allCases.map(\.defaultsKey)
         let previous = keys.map { defaults.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, previous) {
@@ -254,6 +320,12 @@ private extension AppDelegate {
         require((previewView.scene.canvas as? JapaneseLandscape)?.mode == .night,
                 "Preview must refresh when the saved option changes")
         guard let panel = controlPanel else { fatalError("Control panel must be installed") }
+        require(panel.appearanceOptions.map(\.title) == WallpaperAppearance.allCases.map(\.rawValue),
+                "Panel must show all appearance options")
+        panel.perform(panel.appearanceOptions.first { $0.title == WallpaperAppearance.light.rawValue })
+        require(WallpaperAppearance.selected == .light && appearanceItems[.light]?.state == .on,
+                "Panel must persist and check the selected appearance")
+        panel.perform(panel.appearanceOptions.first { $0.title == WallpaperAppearance.dark.rawValue })
         require(panel.options.map(\.title) == Wallpaper.garden.options &&
                 panel.weatherOptions.map(\.title) == WeatherMode.allCases.map(\.rawValue) &&
                 panel.weatherAction("setWeatherCity") != nil && panel.weatherAction("useMyLocation") != nil,
@@ -378,6 +450,7 @@ let previousWeatherMode = UserDefaults.standard.object(forKey: "weatherMode")
 UserDefaults.standard.removeObject(forKey: "weatherMode")
 checkWeather()
 checkWeatherRequests()
+checkWallpaperAppearance()
 // Keep the remaining checks offline regardless of the user's saved preference.
 UserDefaults.standard.set(WeatherMode.off.rawValue, forKey: "weatherMode")
 defer {

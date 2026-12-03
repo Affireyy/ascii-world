@@ -67,6 +67,10 @@ final class ControlPanelBridge: NSObject, ObservableObject, NSWindowDelegate {
         weatherMenu?.items.first { $0.action.map(NSStringFromSelector) == action }
     }
 
+    var appearanceOptions: [NSMenuItem] {
+        menu.item(withTitle: "Appearance")?.submenu?.items ?? []
+    }
+
     func perform(_ item: NSMenuItem?) {
         guard let item = item, item.isEnabled, let action = item.action else { return }
         if !NSApp.sendAction(action, to: item.target, from: item) {
@@ -345,6 +349,20 @@ private struct ControlPanel: View {
                             actionButton("Pause / Resume", "togglePause")
                             actionButton("Restart animation", "regrow")
                         }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                }
+                GroupBox("Appearance") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Picker("Appearance", selection: Binding(
+                            get: { bridge.appearanceOptions.first { $0.state == .on }?.title ?? "" },
+                            set: { value in bridge.perform(bridge.appearanceOptions.first { $0.title == value }) }
+                        )) {
+                            ForEach(bridge.appearanceOptions, id: \.title) { option in
+                                Text(option.title).tag(option.title)
+                            }
+                        }
+                        Text("Affects wallpapers with black backgrounds.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 }
                 GroupBox("Menu bar wallpapers") {

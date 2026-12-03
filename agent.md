@@ -72,6 +72,7 @@ AppDelegate
 4. `GlyphView.draw` groups non-empty cells by color and makes one `CTFontDrawGlyphs` call per color.
 
 Windows are rebuilt when screen parameters change. Scenes restart when that happens. Wallpaper windows use sRGB to match the palette and avoid larger HDR backing surfaces while retaining full display resolution.
+Black-background wallpapers support System, Light and Dark appearance. `WallpaperView` follows the app's effective system appearance and refreshes even while paused; `GlyphView` caches contrast-adjusted light inks without changing the scene palette. Garden and Japanese Landscape retain their own skies.
 
 ### Canvas
 
@@ -149,6 +150,7 @@ Settings are in `UserDefaults`.
 | `landscapeSky` | String | Japanese Landscape sky |
 | `starColor` | String | Starry Sky color set |
 | `weatherMode` | String | Weather mode; off by default |
+| `wallpaperAppearance` | String | System, Light or Dark; defaults to Dark |
 | `weatherCityName`, `weatherCityLat`, `weatherCityLon` | String, numbers | Selected city for live weather |
 | `saturnColor` | String | Saturn palette |
 | `mercuryLook`, `venusLook`, `earthLook`, `marsLook`, `jupiterLook`, `uranusLook`, `neptuneLook` | String | Planet look |

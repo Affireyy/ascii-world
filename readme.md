@@ -116,6 +116,7 @@ bar; all remain available in the browser, even if none are shown in the menu.
 |---|---|
 | Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky / Mercury / Venus / Earth / Mars / Jupiter / Saturn / Uranus / Neptune | Switches wallpaper |
 | Wallpaper Options | Shows settings for the selected wallpaper, including weather for Garden and Japanese Landscape |
+| Appearance | Chooses System, Light or Dark for wallpapers with black backgrounds |
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Restarts the current wallpaper's animation |
 | Pause in Low Power Mode | Pauses automatically while macOS Low Power Mode is on. Off by default. |
@@ -128,6 +129,10 @@ bar; all remain available in the browser, even if none are shown in the menu.
 | Quit Ascii World | Closes the app and reveals your normal wallpaper |
 
 Your wallpaper, each wallpaper's option and the pause settings are saved.
+
+Appearance defaults to Dark to preserve the original look. Choose **System** to
+follow macOS appearance, or **Light** for a light background and adjusted colors.
+Garden and Japanese Landscape keep their own sky settings.
 
 Weather is off by default and shared by Garden and Japanese Landscape. With
 either selected, use **Wallpaper Options > Weather** (or the browser settings)

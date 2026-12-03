@@ -14,6 +14,43 @@ func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
             alpha: alpha)
 }
 
+enum WallpaperAppearance: String, CaseIterable {
+    case system = "System"
+    case light = "Light"
+    case dark = "Dark"
+
+    static var selected: WallpaperAppearance {
+        WallpaperAppearance(rawValue: UserDefaults.standard.string(forKey: "wallpaperAppearance") ?? "") ?? .dark
+    }
+
+    var isLight: Bool {
+        switch self {
+        case .light: return true
+        case .dark: return false
+        case .system:
+            return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+        }
+    }
+}
+
+extension Notification.Name {
+    static let wallpaperAppearanceChanged = Notification.Name("AsciiWorldWallpaperAppearanceChanged")
+}
+
+func lightInk(_ color: CGColor) -> CGColor {
+    guard let components = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                           intent: .defaultIntent, options: nil)?.components,
+          components.count >= 4 else {
+        NSLog("Ascii World: unable to convert wallpaper color for light appearance")
+        return rgb(0x22252D)
+    }
+    let brightest = max(components[0], components[1], components[2])
+    guard brightest > 0 else { return rgb(0x20242A) }
+    let scale = (0.12 + 0.40 * brightest) / brightest
+    return CGColor(srgbRed: components[0] * scale, green: components[1] * scale,
+                   blue: components[2] * scale, alpha: 1)
+}
+
 enum Theme: String, CaseIterable {
     case auto = "Auto (follows clock)"
     case day = "Day"
@@ -263,6 +300,7 @@ class Canvas {
     var colors: [UInt8]
     // The colors that cells index into. A wallpaper may append its own.
     var inks = palette
+    var lightBackground = false
     // Set by the weather: how gray the sky is, and a lightning flash. Both 0...1.
     var gloom = 0.0
     var flash = 0.0
@@ -1474,7 +1512,7 @@ final class BlackHole: Canvas {
     init(cols: Int, rows: Int, aspect: Double) {
         self.aspect = aspect
         super.init(cols: cols, rows: rows)
-        inks += Array(repeating: rgb(0x000000), count: 7)
+        inks += Array(repeating: rgb(0x000000), count: 8)
         apply(option: HoleColor.classic.rawValue, animated: false)
         prepareCells()
         plant()
@@ -1595,6 +1633,7 @@ final class BlackHole: Canvas {
             if cell.inside {
                 light = 0
                 chars[cell.row * cols + cell.col] = 32
+                if lightBackground { put(cell.col, cell.row, "@", firstInk + 7) }
             }
             if cell.disk {
                 let glow = cell.diskGain * swirl(cell.diskA, cell.diskB)
@@ -3122,6 +3161,7 @@ final class Saturn: Canvas {
 // Draws only the characters, on a transparent background.
 final class GlyphView: NSView {
     var canvas: Canvas?
+    var lightBackground = false
     var sceneTop: CGFloat = 0
     private let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .bold) as CTFont
     private var glyphs = [CGGlyph](repeating: 0, count: 128)
@@ -3130,6 +3170,8 @@ final class GlyphView: NSView {
     // Reused between frames to avoid allocating new arrays each time.
     private var batchGlyphs: [[CGGlyph]] = []
     private var batchPoints: [[CGPoint]] = []
+    private var originalInks: [CGColor] = []
+    private var lightInks: [CGColor] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -3148,6 +3190,17 @@ final class GlyphView: NSView {
 
         // Batch glyphs by color: far faster than drawing one string per cell.
         let inks = canvas.inks
+        if lightBackground {
+            if originalInks.count != inks.count {
+                originalInks = inks
+                lightInks = inks.map(lightInk)
+            } else {
+                for i in inks.indices where originalInks[i] != inks[i] {
+                    originalInks[i] = inks[i]
+                    lightInks[i] = lightInk(inks[i])
+                }
+            }
+        }
         if batchGlyphs.count != inks.count {
             batchGlyphs = Array(repeating: [], count: inks.count)
             batchPoints = Array(repeating: [], count: inks.count)
@@ -3174,7 +3227,7 @@ final class GlyphView: NSView {
 
         ctx.textMatrix = .identity
         for c in inks.indices where !batchGlyphs[c].isEmpty {
-            ctx.setFillColor(inks[c])
+            ctx.setFillColor(lightBackground ? lightInks[c] : inks[c])
             CTFontDrawGlyphs(font, batchGlyphs[c], batchPoints[c], batchGlyphs[c].count, ctx)
         }
     }
@@ -3198,6 +3251,8 @@ final class WallpaperView: NSView {
     private let backdrop = BackdropView()
     private var shownSky: Theme?
     private var shownMood = -1
+    private var shownLight: Bool?
+    private var appearanceObservation: NSKeyValueObservation?
 
     init(frame: NSRect, topInset: CGFloat, wallpaper: Wallpaper, option: String, still: Bool) {
         self.topInset = topInset
@@ -3219,9 +3274,24 @@ final class WallpaperView: NSView {
         glyphView.sceneTop = bounds.height - topInset
         addSubview(glyphView)
         rebuild(still: still)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshAppearance),
+                                               name: .wallpaperAppearanceChanged, object: nil)
+        appearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            self?.refreshAppearance()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func refreshAppearance() {
+        let light = !wallpaper.usesWeather && WallpaperAppearance.selected.isLight
+        guard canvas.lightBackground != light else { return }
+        canvas.lightBackground = light
+        glyphView.lightBackground = light
+        tick(0)
+    }
 
     func show(_ picked: Wallpaper, option: String, still: Bool) {
         wallpaper = picked
@@ -3246,10 +3316,13 @@ final class WallpaperView: NSView {
             cols: Int(ceil(bounds.width / glyphView.cellW)),
             rows: Int((bounds.height - topInset) / glyphView.cellH),
             aspect: Double(glyphView.cellH / glyphView.cellW))
+        canvas.lightBackground = !wallpaper.usesWeather && WallpaperAppearance.selected.isLight
+        glyphView.lightBackground = canvas.lightBackground
         canvas.apply(option: option, animated: false)
         glyphView.canvas = canvas
         shownSky = nil
         shownMood = -1
+        shownLight = nil
         if still { warmUp() }
         tick(0)
     }
@@ -3275,11 +3348,12 @@ final class WallpaperView: NSView {
     private func updateBackdrop() {
         let sky = (canvas as? Garden)?.mode ?? (canvas as? JapaneseLandscape)?.mode ?? .auto
         let mood = Int((canvas.gloom * 20).rounded()) * 16 + Int((canvas.flash * 10).rounded())
-        guard sky != shownSky || mood != shownMood else { return }
+        guard sky != shownSky || mood != shownMood || canvas.lightBackground != shownLight else { return }
         shownSky = sky
         shownMood = mood
-        let black = rgb(0x000000)
-        var colors = sky == .auto ? (top: black, bottom: black) : sky.sky
+        shownLight = canvas.lightBackground
+        let background = rgb(canvas.lightBackground ? 0xF7F6F2 : 0x000000)
+        var colors = sky == .auto ? (top: background, bottom: background) : sky.sky
         if sky != .auto {
             // Storm light: drained of color, then pushed toward white by lightning.
             func stormy(_ c: CGColor) -> CGColor {
@@ -3362,6 +3436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var weatherStatusItem: NSMenuItem!
     private var weatherItem: NSMenuItem!
     private var optionsItem: NSMenuItem!
+    private var appearanceItems: [WallpaperAppearance: NSMenuItem] = [:]
     private let updater = Updater()
     private var autoUpdateItem: NSMenuItem!
     private var prereleaseItem: NSMenuItem!
@@ -3568,6 +3643,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         weatherMenu.addItem(locationItem)
         weatherItem.submenu = weatherMenu
         updateOptionsMenu()
+
+        let appearanceItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+        let appearanceMenu = NSMenu()
+        appearanceMenu.autoenablesItems = false
+        for appearance in WallpaperAppearance.allCases {
+            let item = NSMenuItem(title: appearance.rawValue, action: #selector(pickAppearance(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = appearance == WallpaperAppearance.selected ? .on : .off
+            appearanceMenu.addItem(item)
+            appearanceItems[appearance] = item
+        }
+        appearanceItem.submenu = appearanceMenu
+        menu.addItem(appearanceItem)
         menu.addItem(.separator())
 
         pauseItem = add("Pause", #selector(togglePause), "p")
@@ -3741,6 +3829,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func checkForUpdates() {
         updater.check(userInitiated: true)
+    }
+
+    @objc private func pickAppearance(_ sender: NSMenuItem) {
+        guard let appearance = WallpaperAppearance(rawValue: sender.title) else { return }
+        UserDefaults.standard.set(appearance.rawValue, forKey: "wallpaperAppearance")
+        for (choice, item) in appearanceItems { item.state = choice == appearance ? .on : .off }
+        NotificationCenter.default.post(name: .wallpaperAppearanceChanged, object: nil)
     }
 
     private func updateWeatherMenu() {
