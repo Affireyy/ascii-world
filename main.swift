@@ -3331,6 +3331,7 @@ final class Christmas: Canvas {
     private struct Spark {
         var x: Double; var y: Double; var vx: Double; var vy: Double
         var life: Double; let maxLife: Double; let color: Int; let drag: Double
+        var gravity = 5.0
     }
     private struct Rocket { var y: Double; let x: Double; let speed: Double; let targetY: Double; let color: Int; let kind: Int }
     private struct Twinkle { let x: Int; let y: Int; let phase: Double; let speed: Double; let size: Int }
@@ -3383,6 +3384,14 @@ final class Christmas: Canvas {
     private var sleighX = -100.0
     private var sleighTimer = 12.0
     private var dissolve = 0.0
+
+    // Easter egg: now and then the sleigh dives behind the far trees and blows up.
+    private var sleighDive = false
+    private var sleighStartY = 0.0
+    private var sleighCrashX = 0.0
+    private var sleighCrashY = 0
+    private var crashTimer: Double? = nil
+    private var crashPoint = (x: 0.0, y: 0.0)
 
     // Layout, filled in by plant().
     private var unit = 1
@@ -3559,6 +3568,8 @@ final class Christmas: Canvas {
         cycle = 0; celebrated = false; dissolve = 0
         fireTimer = 1.0
         sleighX = -100
+        sleighDive = false
+        crashTimer = nil
         sleighTimer = Double.random(in: 8...18)
         flash = 0
 
@@ -4082,10 +4093,35 @@ final class Christmas: Canvas {
         drawSleigh()
     }
 
+    private func setupDive() {
+        let cx = Int(Double(cols) * Double.random(in: 0.25...0.8))
+        sleighCrashX = Double(cx)
+        var ridge = 0
+        for c in max(0, cx - 5)...min(cols - 1, cx + 12) { ridge = max(ridge, farTops[c]) }
+        sleighCrashY = ridge + 1
+        sleighStartY = Double(rows) * 0.24
+    }
+
+    private func sleighProgress() -> Double {
+        let span = max(1.0, sleighCrashX + 16.0)
+        return min(1.0, max(0.0, (sleighX + 16.0) / span))
+    }
+
+    // The sleigh is part of the sky layer, so it only ever shows in empty cells. On
+    // the dive it sinks behind the far trees and hills; once not one cell of it is
+    // left in view, the crash is scheduled a few frames later.
     private func drawSleigh() {
         guard sleighX > -90 else { return }
         let art = ["    _o__,   ", "--[____]=<*>"]
-        let baseY = Int((Double(rows) * 0.24 + sin(sleighX * 0.15) * 1.5).rounded())
+        let left = Int(sleighX.rounded())
+        var baseY = Int((Double(rows) * 0.24 + sin(sleighX * 0.15) * 1.5).rounded())
+        var progress = 0.0
+        if sleighDive {
+            progress = sleighProgress()
+            let eased = progress * progress
+            baseY = Int((sleighStartY + (Double(sleighCrashY) - sleighStartY) * eased).rounded())
+        }
+        var shown = 0
         for (row, line) in art.enumerated() {
             var i = 0
             for c in line {
@@ -4093,17 +4129,46 @@ final class Christmas: Canvas {
                     var ink = Ink.red
                     if i >= 9 { ink = Ink.woodLight } else if c == "o" { ink = Ink.skin }
                     if c == "*" { ink = Ink.red }
-                    pf(Int(sleighX.rounded()) + i, baseY + row, ascii(c), ink)
+                    let x = left + i
+                    let y = baseY + row
+                    if x >= 0, x < cols, y >= 1, y < rows, baseC[y * cols + x] == 32 { shown += 1 }
+                    pf(x, y, ascii(c), ink)
                 }
                 i += 1
             }
         }
         for k in 1...4 {
-            let x = Int(sleighX.rounded()) - k
+            let x = left - k
             if noise(x, Int(time * 6), 5) % 2 == 0 {
                 pf(x, baseY + 1, ascii(k < 3 ? "*" : "."), k < 3 ? Ink.goldLight : Ink.gold)
             }
         }
+        if sleighDive && progress >= 1.0 && (shown == 0 || sleighX > sleighCrashX + 14.0) {
+            sleighX = -100
+            crashTimer = 0.2
+            crashPoint = (x: Double(left + 6), y: Double(sleighCrashY) - 1.0)
+        }
+    }
+
+    // Sparks and smoke are sky effects too, so they appear only above the treeline.
+    private func crashExplosion(_ x: Double, _ y: Double) {
+        let tones = [0, 5, 1, 6, 5]
+        for _ in 0..<64 {
+            let angle = Double.random(in: 0..<(2.0 * Double.pi))
+            let speed = Double.random(in: 4.0...13.0)
+            let vx = cos(angle) * speed * 1.9
+            let vy = -abs(sin(angle)) * speed * 1.1 - 2.0
+            let life = Double.random(in: 0.9...2.2)
+            sparks.append(Spark(x: x, y: y, vx: vx, vy: vy, life: life, maxLife: life,
+                                color: tones[Int.random(in: 0..<tones.count)], drag: 1.2))
+        }
+        for _ in 0..<14 {
+            let life = Double.random(in: 2.0...3.2)
+            sparks.append(Spark(x: x + Double.random(in: -3.0...3.0), y: y,
+                                vx: Double.random(in: -3.0...3.0), vy: -Double.random(in: 1.0...3.0),
+                                life: life, maxLife: life, color: 6, drag: 1.0, gravity: -0.6))
+        }
+        flash = max(flash, 0.3)
     }
 
     // MARK: elves and the snowman
@@ -4383,7 +4448,7 @@ final class Christmas: Canvas {
             if s.life <= 0 { continue }
             let damp = exp(-s.drag * dt)
             s.vx *= damp
-            s.vy = s.vy * damp + 5.0 * dt
+            s.vy = s.vy * damp + s.gravity * dt
             s.x += s.vx * dt
             s.y += s.vy * dt
             if s.y >= Double(gy) { continue }
@@ -4490,6 +4555,16 @@ final class Christmas: Canvas {
             }
             puffs = kept
 
+            if let left = crashTimer {
+                let remaining = left - dt
+                if remaining <= 0 {
+                    crashTimer = nil
+                    crashExplosion(crashPoint.x, crashPoint.y)
+                } else {
+                    crashTimer = remaining
+                }
+            }
+
             if sleighX > -90 {
                 sleighX += 9.0 * dt
                 if sleighX > Double(cols + 20) { sleighX = -100 }
@@ -4498,6 +4573,8 @@ final class Christmas: Canvas {
                 if sleighTimer <= 0 {
                     sleighX = -16
                     sleighTimer = Double.random(in: 35...60)
+                    sleighDive = Int.random(in: 0..<4) == 0
+                    if sleighDive { setupDive() }
                 }
             }
         }
