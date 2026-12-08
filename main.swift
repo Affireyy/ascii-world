@@ -4122,6 +4122,7 @@ final class Christmas: Canvas {
     // left in view, the crash is scheduled a few frames later.
     private func drawSleigh() {
         guard sleighX > -90 else { return }
+        let art = ["    _o__,   ", "--[____]=<*>"]
         let left = Int(sleighX.rounded())
         var baseY = Int((Double(rows) * 0.24 + sin(sleighX * 0.15) * 1.5).rounded())
         var progress = 0.0
@@ -4130,27 +4131,19 @@ final class Christmas: Canvas {
             let eased = progress * progress
             baseY = Int((sleighStartY + (Double(sleighCrashY) - sleighStartY) * eased).rounded())
         }
-        // Pieces are (column, row, text, is reindeer). The dive nose-tips in two steps,
-        // with the reindeer dropping ahead of the sleigh.
-        var pieces: [(Int, Int, String, Bool)] = [
-            (4, 0, "_o__,", false), (0, 1, "--[____]", false), (8, 1, "=<*>", true)
-        ]
-        if sleighDive && progress > 0.8 {
-            pieces = [(2, 0, "_o_,", false), (0, 1, "--[__]", false), (6, 2, "=<", true), (8, 3, "*>", true)]
-        } else if sleighDive && progress > 0.45 {
-            pieces = [(4, 0, "_o__,", false), (0, 1, "--[____]", false), (8, 1, "=", true), (9, 2, "<*>", true)]
-        }
         var shown = 0
-        for piece in pieces {
+        for (row, line) in art.enumerated() {
             var i = 0
-            for c in piece.2 {
-                var ink = piece.3 ? Ink.woodLight : Ink.red
-                if c == "o" { ink = Ink.skin }
-                if c == "*" { ink = Ink.red }
-                let x = left + piece.0 + i
-                let y = baseY + piece.1
-                if x >= 0, x < cols, y >= 1, y < rows, baseC[y * cols + x] == 32 { shown += 1 }
-                pf(x, y, ascii(c), ink)
+            for c in line {
+                if c != " " {
+                    var ink = Ink.red
+                    if i >= 9 { ink = Ink.woodLight } else if c == "o" { ink = Ink.skin }
+                    if c == "*" { ink = Ink.red }
+                    let x = left + i
+                    let y = baseY + row
+                    if x >= 0, x < cols, y >= 1, y < rows, baseC[y * cols + x] == 32 { shown += 1 }
+                    pf(x, y, ascii(c), ink)
+                }
                 i += 1
             }
         }
