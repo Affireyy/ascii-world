@@ -4,7 +4,7 @@ Live, colorful ASCII wallpapers for macOS, written in Swift.
 
 ## Wallpapers
 
-These previews are recordings, not live previews; their loops may not be seamless. Garden and Japanese Landscape default to a sky that follows the time of day.
+These previews are recordings, not live previews; their loops may not be seamless. Garden, Japanese Landscape and Christmas default to a sky that follows the time of day.
 
 ### Garden
 
@@ -84,6 +84,12 @@ Mercury, Venus, Earth, Mars, Jupiter, Saturn (with rings), Uranus and Neptune ea
 
 ![Animated Neptune wallpaper](previews/neptune.gif)
 
+### Christmas
+
+A snowy village where two elves build a snowman on a loop beside a big Christmas tree. Strings of lights hang from poles and the cottage eaves, windows glow, the chimney smokes, and fireworks go off over the hills while the snow keeps falling. The sky follows the time of day. Choose the tree's light color (Multicolor, Warm White, Cool White, Red, Green, Blue, Gold or Rainbow Chase) in **Wallpaper Options > Tree Lights**. The snow is drawn on its own layer, separate from the scenery.
+
+![Animated Christmas wallpaper](previews/christmas.gif)
+
 ## Requirements
 
 - macOS 13 or later
@@ -114,8 +120,8 @@ bar; all remain available in the browser, even if none are shown in the menu.
 
 | Menu item | What it does |
 |---|---|
-| Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky / Mercury / Venus / Earth / Mars / Jupiter / Saturn / Uranus / Neptune | Switches wallpaper |
-| Wallpaper Options | Shows settings for the selected wallpaper, including weather for Garden and Japanese Landscape |
+| Garden / Bloom / Black Hole / Petal Drift / Rainstorm / Japanese Landscape / Starry Sky / Mercury / Venus / Earth / Mars / Jupiter / Saturn / Uranus / Neptune / Christmas | Switches wallpaper |
+| Wallpaper Options | Shows settings for the selected wallpaper, including weather for Garden and Japanese Landscape and tree lights for Christmas |
 | Appearance | Chooses System, Light or Dark for wallpapers with black backgrounds |
 | Pause / Resume | Stops or continues the animation |
 | Restart Animation | Restarts the current wallpaper's animation |
@@ -133,7 +139,7 @@ Your wallpaper, each wallpaper's option and the pause settings are saved.
 Appearance defaults to Dark to preserve the original look. Choose **System** to
 follow macOS appearance, or **Light** for a light background and adjusted colors.
 Light colors are brighter and more saturated while keeping contrast against the background.
-Garden and Japanese Landscape keep their own sky settings.
+Garden, Japanese Landscape and Christmas keep their own sky settings.
 
 Weather is off by default and shared by Garden and Japanese Landscape. With
 either selected, use **Wallpaper Options > Weather** (or the browser settings)
