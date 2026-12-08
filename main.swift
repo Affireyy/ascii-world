@@ -3446,22 +3446,82 @@ final class Christmas: Canvas {
         return Double(noise(x, y, salt) % 1000) / 1000.0
     }
 
+    // The scene is described with fill shapes, but only plain ASCII ever reaches the
+    // grid. The character is picked by what the cell is made of, like the marks
+    // the other wallpapers use for leaves, grass and stone.
+    private func soft(_ byte: UInt8, _ ink: Int, _ x: Int, _ y: Int) -> UInt8 {
+        if byte < 128 { return byte }
+        let n = noise(x, y, 77)
+        func pick(_ s: String) -> UInt8 {
+            let a = Array(s.utf8)
+            return a[n % a.count]
+        }
+        let ground = y >= gy
+        if byte == Block.dot {
+            if ink >= Ink.bulb { return ascii("o") }
+            if ink >= Ink.fw { return ascii("O") }
+            if ink == Ink.coal { return ascii("o") }
+            if ink == Ink.snow || ink == Ink.ice { return ascii("*") }
+            return ascii("O")
+        }
+        if byte == Block.diamond || byte == Block.square { return ascii("*") }
+        if ink == Ink.snow || ink == Ink.shade || ink == Ink.deep {
+            let shaded = ink != Ink.snow
+            if byte == Block.top || byte == Block.bottom {
+                return ground ? ascii("_") : pick("*\"'`")
+            }
+            if ground { return shaded ? pick(":;.:,") : pick(".,'`.,") }
+            return shaded ? pick(":~") : pick("=~-=")
+        }
+        if ink == Ink.ice { return ascii("v") }
+        if ink == Ink.hillFar {
+            if byte == Block.bottom { return ascii("~") }
+            return byte == Block.dark ? ascii(".") : pick(":.:;")
+        }
+        if ink == Ink.hillNear { return byte == Block.bottom ? pick("^^~") : pick(".,.'") }
+        if ink == Ink.forestDark || ink == Ink.forestMid { return pick("^^A^") }
+        if ink == Ink.treeLight { return byte == Block.dark ? pick("'\"") : pick("*o@*") }
+        if ink == Ink.treeMid { return byte == Block.dark ? pick("'\"") : pick("&8@o") }
+        if ink == Ink.treeDark { return byte == Block.dark ? pick("'\"") : pick("%&8@") }
+        if ink == Ink.trunk { return ascii("|") }
+        if ink == Ink.brick { return ascii("#") }
+        if ink == Ink.brickDark { return ascii("=") }
+        if ink == Ink.wood { return pick("||H|") }
+        if ink == Ink.woodLight { return ascii("=") }
+        if ink == Ink.moon || ink == Ink.sun { return byte == Block.dark ? ascii("o") : pick("O@0O") }
+        if ink == Ink.skin {
+            if byte == Block.right { return ascii("(") }
+            if byte == Block.left { return ascii(")") }
+            return ascii("o")
+        }
+        switch byte {
+        case Block.dark: return ascii("%")
+        case Block.mid: return ascii(":")
+        case Block.light: return ascii(".")
+        case Block.top: return ascii("\"")
+        case Block.bottom: return ascii("_")
+        case Block.left: return ascii("[")
+        case Block.right: return ascii("]")
+        default: return ascii("#")
+        }
+    }
+
     // Row 0 stays empty so nothing sits under the menu bar.
     private func pb(_ x: Int, _ y: Int, _ byte: UInt8, _ color: Int) {
         guard x >= 0, x < cols, y >= 1, y < rows else { return }
-        baseC[y * cols + x] = byte
+        baseC[y * cols + x] = soft(byte, color, x, y)
         baseK[y * cols + x] = UInt8(color)
     }
 
     private func ps(_ x: Int, _ y: Int, _ byte: UInt8, _ color: Int) {
         guard x >= 0, x < cols, y >= 1, y < rows else { return }
-        sceneC[y * cols + x] = byte
+        sceneC[y * cols + x] = soft(byte, color, x, y)
         sceneK[y * cols + x] = UInt8(color)
     }
 
     private func pf(_ x: Int, _ y: Int, _ byte: UInt8, _ color: Int) {
         guard x >= 0, x < cols, y >= 1, y < rows else { return }
-        fxC[y * cols + x] = byte
+        fxC[y * cols + x] = soft(byte, color, x, y)
         fxK[y * cols + x] = UInt8(color)
     }
 
@@ -3469,7 +3529,7 @@ final class Christmas: Canvas {
     private func psFree(_ x: Int, _ y: Int, _ byte: UInt8, _ color: Int) {
         guard x >= 0, x < cols, y >= 1, y < rows else { return }
         if baseC[y * cols + x] != 32 { return }
-        sceneC[y * cols + x] = byte
+        sceneC[y * cols + x] = soft(byte, color, x, y)
         sceneK[y * cols + x] = UInt8(color)
     }
 
@@ -3728,7 +3788,7 @@ final class Christmas: Canvas {
         let topY = max(3, gy - height)
         for y in topY...gy { pb(x, y, Block.full, Ink.wood) }
         for dx in -2...2 { pb(x + dx, topY + 1, Block.full, Ink.woodLight) }
-        pb(x, topY - 1, Block.diamond, Ink.lamp)
+        pb(x, topY - 1, ascii("O"), Ink.lamp)
         lamps.append((x: x, y: topY - 1))
         pb(x - 1, gy, Block.full, Ink.snow); pb(x + 1, gy, Block.full, Ink.snow)
         pb(x, topY, Block.top, Ink.snow)
@@ -3851,11 +3911,11 @@ final class Christmas: Canvas {
             guard gx > 0, gx + g.w < cols - 1 else { continue }
             let h = k % 2 == 0 ? giftH : max(2, giftH - 1)
             for y in (gy - h + 1)...gy {
-                for x in gx..<(gx + g.w) { pb(x, y, Block.full, g.body) }
-                pb(gx + g.w / 2, y, Block.full, g.ribbon)
+                for x in gx..<(gx + g.w) { pb(x, y, ascii("#"), g.body) }
+                pb(gx + g.w / 2, y, ascii("+"), g.ribbon)
             }
-            if h >= 3 { for x in gx..<(gx + g.w) { pb(x, gy - h / 2, Block.full, g.ribbon) } }
-            pb(gx + g.w / 2, gy - h, Block.diamond, g.ribbon)
+            if h >= 3 { for x in gx..<(gx + g.w) { pb(x, gy - h / 2, ascii("="), g.ribbon) } }
+            pb(gx + g.w / 2, gy - h, ascii("*"), g.ribbon)
         }
     }
 
@@ -3875,7 +3935,7 @@ final class Christmas: Canvas {
         let backCount = max(24, area / 38)
         let frontCount = max(4, area / 240)
         let softGlyphs: [UInt8] = [46, 46, 44, 39, 42]
-        let bigGlyphs: [UInt8] = [Block.dot, Block.dot, 42, 43]
+        let bigGlyphs: [UInt8] = [42, 111, 42, 43]
         flakes = []
         for _ in 0..<backCount {
             flakes.append(Flake(x: Double.random(in: 0..<Double(cols)), y: Double.random(in: 0..<Double(rows)),
@@ -3931,7 +3991,7 @@ final class Christmas: Canvas {
         // Lamp halos on the poles.
         let flicker = 0.5 + 0.5 * sin(time * 5.0)
         for lamp in lamps {
-            ps(lamp.x, lamp.y, Block.diamond, flicker > 0.2 ? Ink.goldLight : Ink.lamp)
+            ps(lamp.x, lamp.y, ascii("O"), flicker > 0.2 ? Ink.goldLight : Ink.lamp)
             for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-2, 0), (2, 0)] {
                 psFree(lamp.x + dx, lamp.y + dy, Block.light, Ink.lamp)
             }
@@ -3965,7 +4025,7 @@ final class Christmas: Canvas {
     private func drawGlints() {
         for g in glints {
             if sin(time * 1.8 + g.phase) > 0.94 {
-                ps(g.index % cols, g.index / cols, Block.full, Ink.ice)
+                ps(g.index % cols, g.index / cols, ascii("*"), Ink.ice)
             }
         }
     }
@@ -3974,8 +4034,8 @@ final class Christmas: Canvas {
         for p in puffs {
             let x = Int(p.x.rounded())
             let y = Int(p.y.rounded())
-            if p.age < 1.0 { psFree(x, y, Block.mid, Ink.smoke) }
-            else if p.age < 2.0 { psFree(x, y, Block.light, Ink.smoke) }
+            if p.age < 1.0 { psFree(x, y, ascii("O"), Ink.smoke) }
+            else if p.age < 2.0 { psFree(x, y, ascii("o"), Ink.smoke) }
             else { psFree(x, y, ascii("."), Ink.smoke) }
         }
     }
@@ -4086,8 +4146,9 @@ final class Christmas: Canvas {
                 let light = -nx * 0.55 - ny * 0.45
                 var ink = Ink.deep
                 if light > 0.05 { ink = Ink.snow } else if light > -0.45 { ink = Ink.shade }
-                var byte = Block.full
-                if d2 > 0.8 && noise(xx, yy, 6) % 3 == 0 { byte = Block.dark }
+                var byte = ascii("@")
+                if ink == Ink.shade { byte = ascii("O") } else if ink == Ink.deep { byte = ascii("o") }
+                if d2 > 0.8 && noise(xx, yy, 6) % 3 == 0 { byte = ascii("*") }
                 pm(xx, yy, byte, ink)
             }
         }
@@ -4106,17 +4167,17 @@ final class Christmas: Canvas {
         // A little drift where the snow gets piled up.
         if st.base < 1.0 {
             let pile = Int(Double(brx) * (0.3 + 0.7 * min(1.0, cycle / 2.0)))
-            for dx in -pile...pile { pm(sx + dx, floorY, Block.bottom, Ink.snow) }
+            for dx in -pile...pile { pm(sx + dx, floorY, ascii("_"), Ink.snow) }
         }
         ball(sx, bottom: floorY, rx: brx, ry: bry, p: st.base)
         ball(sx, bottom: midBottom, rx: mrx, ry: mry, p: st.mid)
         ball(sx, bottom: headBottom, rx: hrx, ry: hry, p: st.head)
 
         if st.face > 0 {
-            for dx in -hrx...hrx { pm(sx + dx, midTop, Block.full, Ink.scarf) }
+            for dx in -hrx...hrx { pm(sx + dx, midTop, ascii("="), Ink.scarf) }
             let flutter = frame % 2
-            pm(sx + hrx - 1 + flutter, midTop + 1, Block.full, Ink.scarf)
-            pm(sx + hrx - 1 + flutter, midTop + 2, Block.bottom, Ink.scarf)
+            pm(sx + hrx - 1 + flutter, midTop + 1, ascii("|"), Ink.scarf)
+            pm(sx + hrx - 1 + flutter, midTop + 2, ascii("!"), Ink.scarf)
             let eyeY = headCy - (hry >= 2 ? 1 : 0)
             pm(sx - 1, eyeY, Block.dot, Ink.coal)
             pm(sx + 1, eyeY, Block.dot, Ink.coal)
@@ -4137,10 +4198,10 @@ final class Christmas: Canvas {
             let lift = Int((1.0 - st.hat) * 9.0)
             let brimY = headTop - lift
             let crown = unit == 2 ? 3 : 2
-            for dx in -(hrx + 1)...(hrx + 1) { pm(sx + dx, brimY, Block.full, Ink.coal) }
+            for dx in -(hrx + 1)...(hrx + 1) { pm(sx + dx, brimY, ascii("="), Ink.coal) }
             for k in 1...crown {
                 for dx in -(hrx - 1)...(hrx - 1) {
-                    pm(sx + dx, brimY - k, Block.full, k == 1 ? Ink.red : Ink.coal)
+                    pm(sx + dx, brimY - k, k == 1 ? ascii("=") : ascii("#"), k == 1 ? Ink.red : Ink.coal)
                 }
             }
         }
@@ -4184,7 +4245,7 @@ final class Christmas: Canvas {
         let top = feetY - 4 - hop
         ps(x, top, Block.dot, Ink.snow)
         ps(x - 1, top + 1, ascii("/"), hat)
-        ps(x, top + 1, Block.full, hat)
+        ps(x, top + 1, ascii("^"), hat)
         ps(x + 1, top + 1, ascii("\\"), hat)
         ps(x - 1, top + 2, Block.right, Ink.skin)
         ps(x, top + 2, Block.full, Ink.skin)
@@ -4207,16 +4268,16 @@ final class Christmas: Canvas {
             if facing > 0 { rightArm = ascii("-") } else { leftArm = ascii("-") }
         }
         ps(x - 1, top + 3, leftArm, tunic)
-        ps(x, top + 3, Block.full, tunic)
+        ps(x, top + 3, ascii("#"), tunic)
         ps(x + 1, top + 3, rightArm, tunic)
         if reach {
             ps(x + (facing > 0 ? 2 : -2), top + 3, ascii("-"), tunic)
         }
         if pose == 4 && frame % 2 == 1 {
-            ps(x, top + 4, Block.full, Ink.boot)
+            ps(x, top + 4, ascii("|"), Ink.boot)
         } else {
-            ps(x - 1, top + 4, Block.full, Ink.boot)
-            ps(x + 1, top + 4, Block.full, Ink.boot)
+            ps(x - 1, top + 4, ascii("/"), Ink.boot)
+            ps(x + 1, top + 4, ascii("\\"), Ink.boot)
         }
         if carryHat {
             for dx in -1...1 { ps(x + dx, top - 1, Block.full, Ink.coal) }
