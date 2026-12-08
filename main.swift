@@ -3392,6 +3392,7 @@ final class Christmas: Canvas {
     private var sleighCrashY = 0
     private var crashTimer: Double? = nil
     private var crashPoint = (x: 0.0, y: 0.0)
+    private var blasts: [(delay: Double, x: Double, y: Double)] = []
 
     // Layout, filled in by plant().
     private var unit = 1
@@ -3570,6 +3571,7 @@ final class Christmas: Canvas {
         sleighX = -100
         sleighDive = false
         crashTimer = nil
+        blasts = []
         sleighTimer = Double.random(in: 8...18)
         flash = 0
 
@@ -4158,32 +4160,62 @@ final class Christmas: Canvas {
         }
     }
 
-    // Sparks and smoke are sky effects too, so they appear only above the treeline.
-    private func crashExplosion(_ x: Double, _ y: Double) {
-        let tones = [0, 5, 1, 6, 5]
-        for _ in 0..<96 {
+    private func burst(_ x: Double, _ y: Double, count: Int, speed: ClosedRange<Double>, lift: Double,
+                       life: ClosedRange<Double>, tones: [Int], drag: Double, gravity: Double = 5.0) {
+        for _ in 0..<count {
             let angle = Double.random(in: 0..<(2.0 * Double.pi))
-            let speed = Double.random(in: 4.0...15.0)
-            let vx = cos(angle) * speed * 2.0
-            let vy = -abs(sin(angle)) * speed * 1.35 - 2.5
-            let life = Double.random(in: 0.9...2.2)
-            sparks.append(Spark(x: x, y: y, vx: vx, vy: vy, life: life, maxLife: life,
-                                color: tones[Int.random(in: 0..<tones.count)], drag: 1.2))
+            let sp = Double.random(in: speed)
+            let vx = cos(angle) * sp * 2.0
+            let vy = -abs(sin(angle)) * sp * 1.3 - lift
+            let span = Double.random(in: life)
+            sparks.append(Spark(x: x, y: y, vx: vx, vy: vy, life: span, maxLife: span,
+                                color: tones[Int.random(in: 0..<tones.count)], drag: drag, gravity: gravity))
         }
-        // A rising column of fire through the middle makes the blast taller.
-        for _ in 0..<26 {
-            let life = Double.random(in: 0.8...1.6)
-            sparks.append(Spark(x: x + Double.random(in: -2.0...2.0), y: y,
-                                vx: Double.random(in: -4.0...4.0), vy: -Double.random(in: 8.0...16.0),
-                                life: life, maxLife: life, color: [0, 5, 1][Int.random(in: 0..<3)], drag: 0.9))
+    }
+
+    // A proper explosion: fireball, shockwave arc, a tall column of fire, heavy debris,
+    // a few follow-up blasts and a big cloud of smoke. Everything scales with the
+    // screen height. It is all sky layer, so it stays behind the trees and only
+    // shows above them.
+    private func crashExplosion(_ x: Double, _ y: Double) {
+        let k = max(1.0, Double(rows) / 36.0)
+        // Fireball.
+        burst(x, y, count: 150, speed: 3.0...(12.0 * k), lift: 3.0 * k, life: 0.7...1.6,
+              tones: [6, 1, 5, 5, 0], drag: 1.2)
+        // Shockwave: a thin arc that races outward.
+        for i in 0..<56 {
+            let angle = Double(i) / 56.0 * 2.0 * Double.pi
+            let sp = 16.0 * k
+            sparks.append(Spark(x: x, y: y, vx: cos(angle) * sp * 2.0, vy: -abs(sin(angle)) * sp * 1.1 - 1.0,
+                                life: 0.7, maxLife: 0.7, color: 6, drag: 1.8, gravity: 1.0))
         }
-        for _ in 0..<20 {
-            let life = Double.random(in: 2.0...3.2)
+        // Column of fire straight up.
+        for _ in 0..<60 {
+            let life = Double.random(in: 1.0...2.2)
             sparks.append(Spark(x: x + Double.random(in: -3.0...3.0), y: y,
-                                vx: Double.random(in: -3.0...3.0), vy: -Double.random(in: 1.0...3.0),
-                                life: life, maxLife: life, color: 6, drag: 1.0, gravity: -0.6))
+                                vx: Double.random(in: -5.0...5.0), vy: -Double.random(in: 10.0...(26.0 * k)),
+                                life: life, maxLife: life, color: [0, 5, 1, 5][Int.random(in: 0..<4)], drag: 0.8))
         }
-        flash = max(flash, 0.3)
+        // Heavy debris that arcs high and falls.
+        for _ in 0..<30 {
+            let life = Double.random(in: 2.0...3.2)
+            sparks.append(Spark(x: x, y: y, vx: Double.random(in: -18.0...18.0) * 1.5,
+                                vy: -Double.random(in: 8.0...(22.0 * k)),
+                                life: life, maxLife: life, color: [0, 5][Int.random(in: 0..<2)], drag: 0.3, gravity: 7.0))
+        }
+        // Smoke cloud that lingers.
+        for _ in 0..<44 {
+            let life = Double.random(in: 3.0...5.0)
+            sparks.append(Spark(x: x + Double.random(in: -6.0...6.0), y: y - Double.random(in: 0.0...3.0),
+                                vx: Double.random(in: -5.0...5.0), vy: -Double.random(in: 1.0...5.0),
+                                life: life, maxLife: life, color: 6, drag: 1.0, gravity: -0.8))
+        }
+        // Follow-up blasts around the wreck.
+        for i in 1...4 {
+            blasts.append((delay: 0.15 * Double(i) + Double.random(in: 0.0...0.1),
+                           x: x + Double.random(in: -10.0...10.0), y: y - Double.random(in: 0.0...4.0)))
+        }
+        flash = max(flash, 0.55)
     }
 
     // MARK: elves and the snowman
@@ -4578,6 +4610,22 @@ final class Christmas: Canvas {
                 } else {
                     crashTimer = remaining
                 }
+            }
+
+            if !blasts.isEmpty {
+                var waiting: [(delay: Double, x: Double, y: Double)] = []
+                for var blast in blasts {
+                    blast.delay -= dt
+                    if blast.delay <= 0 {
+                        let k = max(1.0, Double(rows) / 36.0)
+                        burst(blast.x, blast.y, count: 50, speed: 3.0...11.0 * k, lift: 3.0 * k, life: 0.8...1.6,
+                              tones: [0, 5, 1, 6], drag: 1.1)
+                        flash = max(flash, 0.3)
+                    } else {
+                        waiting.append(blast)
+                    }
+                }
+                blasts = waiting
             }
 
             if sleighX > -90 {
