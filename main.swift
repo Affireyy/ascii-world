@@ -4161,16 +4161,23 @@ final class Christmas: Canvas {
     // Sparks and smoke are sky effects too, so they appear only above the treeline.
     private func crashExplosion(_ x: Double, _ y: Double) {
         let tones = [0, 5, 1, 6, 5]
-        for _ in 0..<64 {
+        for _ in 0..<96 {
             let angle = Double.random(in: 0..<(2.0 * Double.pi))
-            let speed = Double.random(in: 4.0...13.0)
-            let vx = cos(angle) * speed * 1.9
-            let vy = -abs(sin(angle)) * speed * 1.1 - 2.0
+            let speed = Double.random(in: 4.0...15.0)
+            let vx = cos(angle) * speed * 2.0
+            let vy = -abs(sin(angle)) * speed * 1.35 - 2.5
             let life = Double.random(in: 0.9...2.2)
             sparks.append(Spark(x: x, y: y, vx: vx, vy: vy, life: life, maxLife: life,
                                 color: tones[Int.random(in: 0..<tones.count)], drag: 1.2))
         }
-        for _ in 0..<14 {
+        // A rising column of fire through the middle makes the blast taller.
+        for _ in 0..<26 {
+            let life = Double.random(in: 0.8...1.6)
+            sparks.append(Spark(x: x + Double.random(in: -2.0...2.0), y: y,
+                                vx: Double.random(in: -4.0...4.0), vy: -Double.random(in: 8.0...16.0),
+                                life: life, maxLife: life, color: [0, 5, 1][Int.random(in: 0..<3)], drag: 0.9))
+        }
+        for _ in 0..<20 {
             let life = Double.random(in: 2.0...3.2)
             sparks.append(Spark(x: x + Double.random(in: -3.0...3.0), y: y,
                                 vx: Double.random(in: -3.0...3.0), vy: -Double.random(in: 1.0...3.0),
