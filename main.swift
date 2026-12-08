@@ -4102,6 +4102,14 @@ final class Christmas: Canvas {
         sleighStartY = Double(rows) * 0.24
     }
 
+    // Debug menu: start a crash dive immediately.
+    func debugCrash() {
+        sleighDive = true
+        setupDive()
+        sleighX = -16
+        crashTimer = nil
+    }
+
     private func sleighProgress() -> Double {
         let span = max(1.0, sleighCrashX + 16.0)
         return min(1.0, max(0.0, (sleighX + 16.0) / span))
@@ -4843,6 +4851,10 @@ final class WallpaperView: NSView {
         tick(0)
     }
 
+    func debugTrigger() {
+        (canvas as? Christmas)?.debugCrash()
+    }
+
     func applyExtra(_ value: String) {
         canvas.apply(extra: value)
         tick(0)
@@ -4985,6 +4997,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var autoUpdateItem: NSMenuItem!
     private var prereleaseItem: NSMenuItem!
     private var cpuUsageItem: NSMenuItem!
+    private var debugItem: NSMenuItem!
     private var memoryUsageItem: NSMenuItem!
     private var usageTimer: Timer?
     private var previousUsage: ProcessUsage?
@@ -5223,6 +5236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         memoryUsageItem = NSMenuItem(title: "Memory: Measuring...", action: nil, keyEquivalent: "")
         memoryUsageItem.isEnabled = false
         menu.addItem(memoryUsageItem)
+        debugItem = add("Debug: Sleigh Crash", #selector(debugSleigh))
         updateUsageVisibility()
         let versionItem = NSMenuItem(title: "Version \(Updater.currentVersion)",
                                      action: nil, keyEquivalent: "")
@@ -5264,6 +5278,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateUsageVisibility() {
         cpuUsageItem.isHidden = !updater.includePrereleases
         memoryUsageItem.isHidden = !updater.includePrereleases
+        debugItem.isHidden = !updater.includePrereleases
+        debugItem.isEnabled = wallpaper == .christmas
+    }
+
+    // Prerelease-only: sends the Christmas sleigh into the trees right away.
+    @objc private func debugSleigh() {
+        for window in windows {
+            (window.contentView as? WallpaperView)?.debugTrigger()
+        }
     }
 
     private func refreshUsage() {
