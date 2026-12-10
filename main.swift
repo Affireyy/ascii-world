@@ -128,6 +128,7 @@ enum Wallpaper: String, CaseIterable {
     case uranus = "Uranus"
     case neptune = "Neptune"
     case christmas = "Christmas"
+    case canopy = "The Canopy"
 
     func makeScene(cols: Int, rows: Int, aspect: Double) -> Canvas {
         switch self {
@@ -147,6 +148,7 @@ enum Wallpaper: String, CaseIterable {
         case .uranus: return Planet(cols: cols, rows: rows, aspect: aspect, body: .uranus)
         case .neptune: return Planet(cols: cols, rows: rows, aspect: aspect, body: .neptune)
         case .christmas: return Christmas(cols: cols, rows: rows)
+        case .canopy: return Canopy(cols: cols, rows: rows)
         }
     }
 
@@ -154,7 +156,7 @@ enum Wallpaper: String, CaseIterable {
     var usesWeather: Bool { self == .garden || self == .japaneseLandscape }
 
     // Scenes with their own sky stay dark even when the app is in light mode.
-    var hasSky: Bool { usesWeather || self == .christmas }
+    var hasSky: Bool { usesWeather || self == .christmas || self == .canopy }
 
     // A second submenu, for scenes with two settings.
     var extraTitle: String? { self == .christmas ? "Tree Lights" : nil }
@@ -175,6 +177,7 @@ enum Wallpaper: String, CaseIterable {
         case .rainstorm: return StormColor.allCases.map { $0.rawValue }
         case .japaneseLandscape: return Theme.allCases.map { $0.rawValue }
         case .christmas: return Theme.allCases.map { $0.rawValue }
+        case .canopy: return CanopyLight.allCases.map { $0.rawValue }
         case .starrySky: return StarColor.allCases.map { $0.rawValue }
         case .saturn: return SaturnColor.allCases.map { $0.rawValue }
         case .mercury, .venus, .earth, .mars, .jupiter, .uranus, .neptune: return PlanetLook.allCases.map { $0.rawValue }
@@ -190,6 +193,7 @@ enum Wallpaper: String, CaseIterable {
         case .rainstorm: return "stormColor"
         case .japaneseLandscape: return "landscapeSky"
         case .christmas: return "christmasSky"
+        case .canopy: return "canopyLight"
         case .starrySky: return "starColor"
         case .saturn: return "saturnColor"
         case .mercury, .venus, .earth, .mars, .jupiter, .uranus, .neptune: return "\(rawValue.lowercased())Look"
@@ -3194,6 +3198,446 @@ final class Saturn: Canvas {
     }
 }
 
+// MARK: - The Canopy: an empty swing under willow leaves, beside a lake
+
+enum CanopyLight: String, CaseIterable {
+    case morning = "Morning"
+    case midday = "Midday"
+    case golden = "Golden Hour"
+    case evening = "Evening"
+
+    // Multiplies every channel of every color, so the whole scene shifts at once.
+    var tint: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .morning: return (1.0, 1.0, 1.0)
+        case .midday:  return (1.06, 1.08, 1.0)
+        case .golden:  return (1.18, 0.98, 0.70)
+        case .evening: return (0.55, 0.66, 0.98)
+        }
+    }
+
+    // How visible the shafts of sunlight are.
+    var shafts: Double {
+        switch self {
+        case .morning: return 1.3
+        case .midday:  return 0.7
+        case .golden:  return 1.6
+        case .evening: return 0.55
+        }
+    }
+}
+
+final class Canopy: Canvas {
+    // Each scene color is a short ramp from dark to light, stored after the shared palette.
+    private enum Ramp {
+        static let foliage = palette.count      // 7: forest shadow to lime and yellow-green
+        static let willow = foliage + 7         // 4: the hanging fronds
+        static let glow = willow + 4            // 3: sky through the leaves
+        static let trunk = glow + 3             // 4
+        static let water = trunk + 4            // 5: far side to sunlit
+        static let haze = water + 5             // 3: misty blue-grey hills
+        static let grass = haze + 3             // 5: shadow to sunlit
+        static let sparkle = grass + 5          // 2
+        static let rope = sparkle + 2           // 3: rope, plank, underside of the plank
+        static let shaft = rope + 3             // 1: shafts of light
+
+        static let groups: [(Int, Int)] = [(foliage, 7), (willow, 4), (glow, 3), (trunk, 4), (water, 5),
+                                           (haze, 3), (grass, 5), (sparkle, 2), (rope, 3), (shaft, 1)]
+
+        static let hexes: [Int] = [
+            0x0A2410, 0x123D1B, 0x1C5E27, 0x2E8B3A, 0x5FB834, 0x9BD93F, 0xD3EB5A,
+            0x7FA82E, 0xA5CB3C, 0xC6E05A, 0xE0EF86,
+            0x8FD9D6, 0xCBF5F2, 0xF2FFFF,
+            0x3B2414, 0x5C3B22, 0x82573A, 0xB08558,
+            0x0E5560, 0x137B86, 0x1FA3A8, 0x3CC8C4, 0x7EE6E0,
+            0x4B5C70, 0x6A7C92, 0x8C9DB2,
+            0x0E3318, 0x1B6029, 0x32A044, 0x68CC48, 0xA4E65A,
+            0xFFFFFF, 0xCFFFFC,
+            0xF4E6C0, 0xE8C47E, 0xB88445,
+            0xBCDCD2
+        ]
+    }
+
+    private enum K {
+        static let none: UInt8 = 0
+        static let canopy: UInt8 = 1
+        static let gap: UInt8 = 2
+        static let trunk: UInt8 = 3
+        static let haze: UInt8 = 4
+        static let water: UInt8 = 5
+        static let grass: UInt8 = 6
+    }
+
+    private struct Strand {
+        let x, top, end: Int
+        let phase: Double
+        let seed: Int
+        let tone: Int
+    }
+
+    private struct Sparkle {
+        let x, y: Int
+        let phase, rate: Double
+        let tint: Int
+    }
+
+    private struct Leaf {
+        var x, y, vy, phase: Double
+        let shade: Int
+    }
+
+    // Fresh leaves and shaded foliage choose characters from these, dark to light.
+    private static let leafSets: [[UInt8]] = ["#%&@", "%&8@", "8o%&", "o8*&", "*o\"^", "\"^~*", "'\"`~"].map { Array($0.utf8) }
+    private static let grassSets: [[UInt8]] = ["#%&\"", "\"vw%", "\"^vy", "\"',^", "'\".,"].map { Array($0.utf8) }
+    private static let strandChars: [UInt8] = Array("|!l:i".utf8)
+    private static let gaps: [(x: Double, y: Double, rx: Double, ry: Double)] = [
+        (0.10, 0.06, 0.07, 0.07), (0.22, 0.12, 0.045, 0.06), (0.05, 0.22, 0.035, 0.07), (0.30, 0.04, 0.05, 0.045)
+    ]
+
+    private var light = CanopyLight.morning
+    private var time = 0.0
+    private var baseChar: [UInt8] = []
+    private var baseInk: [UInt8] = []
+    private var kind: [UInt8] = []
+    private var phase: [Float] = []
+    private var strands: [Strand] = []
+    private var sparkles: [Sparkle] = []
+    private var leaves: [Leaf] = []
+    private var swingX = 0
+    private var branchY = 0
+
+    override init(cols: Int, rows: Int) {
+        super.init(cols: cols, rows: rows)
+        inks.append(contentsOf: Ramp.hexes.map { rgb($0) })
+        plant()
+    }
+
+    override func apply(option: String, animated: Bool) {
+        light = CanopyLight(rawValue: option) ?? .morning
+        let t = light.tint
+        for (k, hex) in Ramp.hexes.enumerated() {
+            func channel(_ shift: Int, _ m: Double) -> CGFloat {
+                CGFloat(min(1, Double((hex >> shift) & 0xFF) / 255 * m))
+            }
+            inks[Ramp.foliage + k] = CGColor(srgbRed: channel(16, t.r), green: channel(8, t.g),
+                                             blue: channel(0, t.b), alpha: 1)
+        }
+    }
+
+    private func noise(_ x: Int, _ y: Int, _ salt: Int = 0) -> Int {
+        var n = x &* 374761393 &+ y &* 668265263 &+ salt &* 1442695041
+        n = (n ^ (n >> 13)) &* 1274126177
+        return (n ^ (n >> 16)) & 0x7fffffff
+    }
+
+    // Which light is chosen, so the view knows when to repaint its background.
+    var lightIndex: Int { CanopyLight.allCases.firstIndex(of: light) ?? 0 }
+
+    // The smooth gradient behind the text, bottom to top: green, blue, then nearly black.
+    var backdropColors: [CGColor] {
+        let t = light.tint
+        func graded(_ hex: Int) -> CGColor {
+            func channel(_ shift: Int, _ m: Double) -> CGFloat {
+                CGFloat(min(1, Double((hex >> shift) & 0xFF) / 255 * m))
+            }
+            return CGColor(srgbRed: channel(16, t.r), green: channel(8, t.g), blue: channel(0, t.b), alpha: 1)
+        }
+        return [graded(0x0F3019), graded(0x0A2C48), graded(0x03060B)]
+    }
+
+    private func unit(_ x: Int, _ y: Int, _ salt: Int = 0) -> Double {
+        Double(noise(x, y, salt) % 1000) / 1000
+    }
+
+    // How far down the leaves reach, as a fraction of the height. They spill in from both top corners.
+    private func canopyDepth(_ fx: Double) -> Double {
+        var d = 0.22 + 0.06 * sin(fx * 9 + 1) + 0.035 * sin(fx * 23 + 2)
+        d += max(0, 0.24 - fx) * 0.55
+        d += max(0, fx - 0.80) * 1.0
+        return d
+    }
+
+    private func lit(_ ink: UInt8, _ by: Int) -> UInt8 {
+        let v = Int(ink)
+        for (start, count) in Ramp.groups where v >= start && v < start + count {
+            return UInt8(min(start + count - 1, v + by))
+        }
+        return ink
+    }
+
+    private func set(_ x: Int, _ y: Int, _ ch: UInt8, _ ink: Int) {
+        guard x >= 0, x < cols, y >= 0, y < rows else { return }
+        chars[y * cols + x] = ch
+        colors[y * cols + x] = UInt8(ink)
+    }
+
+    override func plant() {
+        time = 0
+        let n = cols * rows
+        let c = Double(cols), r = Double(rows)
+        baseChar = Array(repeating: 32, count: n)
+        baseInk = Array(repeating: 0, count: n)
+        kind = Array(repeating: K.none, count: n)
+        phase = (0..<n).map { _ in Float.random(in: 0..<6.28) }
+        swingX = Int(c * 0.52)
+        branchY = Int(r * 0.31)
+        var waterCells: [Int] = [], patchCells: [Int] = []
+
+        for y in 0..<rows {
+            for x in 0..<cols {
+                let fx = Double(x) / c, fy = Double(y) / r
+                let i = y * cols + x
+                let u = unit(x, y)
+                let h = noise(x, y, 3)
+
+                // Leaves.
+                let depth = canopyDepth(fx)
+                var leafy = fy < depth + (u - 0.5) * 0.04
+                if leafy && fy > depth - 0.025 && u > 0.62 { leafy = false }
+                if leafy {
+                    var hole = 2.0
+                    for g in Canopy.gaps {
+                        let d = ((fx - g.x) / g.rx) * ((fx - g.x) / g.rx) + ((fy - g.y) / g.ry) * ((fy - g.y) / g.ry)
+                        hole = min(hole, d)
+                    }
+                    if hole < 1 {
+                        kind[i] = K.gap
+                        baseInk[i] = UInt8(Ramp.glow + (hole < 0.35 ? 2 : (hole < 0.7 ? 1 : 0)))
+                        baseChar[i] = Array((hole < 0.35 ? "oO0@" : (hole < 0.7 ? ":;+*" : ".:',")).utf8)[h % 4]
+                        continue
+                    }
+                    let blob = 0.5 + 0.25 * sin(fx * 17 + fy * 11) + 0.25 * sin(fx * 9 - fy * 19 + 1.3)
+                    let sun = (1 - fx) * 0.35 + (1 - min(1, fy / max(depth, 0.05))) * 0.3
+                    let v = blob * 0.55 + sun + (u - 0.5) * 0.35
+                    let shade = max(0, min(6, Int(v * 6.5)))
+                    kind[i] = K.canopy
+                    baseInk[i] = UInt8(Ramp.foliage + shade)
+                    baseChar[i] = Canopy.leafSets[shade][h % 4]
+                    continue
+                }
+
+                // The trunk on the right edge, and the branch the swing hangs from.
+                let trunkEdge = 0.895 + 0.012 * sin(fy * 7 + 1) - (fy > 0.78 ? (fy - 0.78) * 0.38 : 0)
+                let branch = (y == branchY || y == branchY + 1) && fx >= 0.47
+                if fx >= trunkEdge || branch {
+                    kind[i] = K.trunk
+                    if branch && fx < trunkEdge {
+                        let top = y == branchY
+                        baseInk[i] = UInt8(Ramp.trunk + (top ? (u > 0.4 ? 2 : 3) : (u > 0.5 ? 1 : 0)))
+                        baseChar[i] = top ? (u > 0.5 ? 61 : 35) : (u > 0.5 ? 35 : 37)
+                    } else {
+                        let edge = (fx - trunkEdge) * c
+                        let shade = edge < 1.5 ? 3 : (edge < 3 ? (u > 0.5 ? 2 : 1) : (u > 0.85 ? 1 : 0))
+                        baseInk[i] = UInt8(Ramp.trunk + shade)
+                        let grain = Int(u * 100)
+                        baseChar[i] = grain < 40 ? 124 : (grain < 65 ? 35 : (grain < 80 ? 37 : (grain < 90 ? 33 : 108)))
+                    }
+                    continue
+                }
+
+                let hill = 0.31 + 0.03 * sin(fx * 5 + 2) + 0.015 * sin(fx * 13)
+                let shore = 0.72 + 0.02 * sin(fx * 7) + (u - 0.5) * 0.02
+
+                if fy >= shore {
+                    // Grass: sunlit strips along the light, shadow pools under the tree.
+                    let strip = sin((Double(x) - Double(y) * 0.7) * 0.55)
+                    var shade = strip > 0.8 ? 4 : (strip > 0.2 ? 3 : 2)
+                    let pool1 = ((fx - 0.80) / 0.28) * ((fx - 0.80) / 0.28) + ((fy - 0.88) / 0.22) * ((fy - 0.88) / 0.22)
+                    let pool2 = ((fx - 0.43) / 0.10) * ((fx - 0.43) / 0.10) + ((fy - 0.93) / 0.06) * ((fy - 0.93) / 0.06)
+                    if pool2 < 1 { shade = 0 } else if pool1 < 0.5 { shade = 0 } else if pool1 < 1 { shade = 1 }
+                    if u > 0.9 { shade += 1 } else if u < 0.1 { shade -= 1 }
+                    shade = max(0, min(4, shade))
+                    kind[i] = K.grass
+                    baseInk[i] = UInt8(Ramp.grass + shade)
+                    baseChar[i] = Canopy.grassSets[shade][h % 4]
+                } else if fy >= 0.41 {
+                    // The lake: darker on the far side, with a sunlit patch low and left of center.
+                    let t = (fy - 0.41) / max(0.01, shore - 0.41)
+                    var shade = max(0, min(4, Int(t * 4.2 + (u - 0.5) * 1.2)))
+                    let gx = (fx - 0.35) / 0.15, gy = (fy - 0.58) / 0.075
+                    let glow = 1 - (gx * gx + gy * gy).squareRoot()
+                    if glow > 0.45 { shade = 4 } else if glow > 0 { shade = max(shade, 3) }
+                    kind[i] = K.water
+                    baseInk[i] = UInt8(Ramp.water + shade)
+                    baseChar[i] = 126
+                    waterCells.append(i)
+                    if glow > 0 { patchCells.append(i) }
+                } else if fy >= hill {
+                    // Hills and far trees in soft focus.
+                    kind[i] = K.haze
+                    let near = fy - hill < 0.03
+                    baseInk[i] = UInt8(Ramp.haze + (near ? 2 : (u > 0.5 ? 1 : 0)))
+                    baseChar[i] = near ? 46 : Array(".:-:".utf8)[h % 4]
+                } else if fy > hill - 0.10 && u < 0.22 {
+                    kind[i] = K.haze
+                    baseInk[i] = UInt8(Ramp.haze)
+                    baseChar[i] = 46
+                }
+            }
+        }
+
+        // Long fronds hang down the left, a few short ones from the branch on the right.
+        strands.removeAll()
+        for x in 0..<Int(c * 0.36) {
+            if noise(x, 0, 11) % 100 >= 62 { continue }
+            let fx = Double(x) / c
+            let top = max(0, Int(canopyDepth(fx) * r) - 2)
+            let u = unit(x, 1, 12)
+            let end = min(rows - 1, max(top + 4, Int(r * (0.34 + 0.13 * u))))
+            strands.append(Strand(x: x, top: top, end: end, phase: Double(noise(x, 2, 13) % 628) / 100,
+                                  seed: noise(x, 3, 14) % 5, tone: 1 + (u > 0.5 ? 1 : 0)))
+        }
+        for x in Int(c * 0.72)..<Int(c * 0.88) {
+            if noise(x, 0, 21) % 100 >= 45 { continue }
+            let top = branchY + 2
+            strands.append(Strand(x: x, top: top, end: min(rows - 1, top + 3 + noise(x, 1, 22) % 6),
+                                  phase: Double(noise(x, 2, 23) % 628) / 100,
+                                  seed: noise(x, 3, 24) % 5, tone: 1 + noise(x, 4, 25) % 2))
+        }
+
+        // Sparkles on the water, most of them in the sunlit patch.
+        sparkles.removeAll()
+        let total = max(20, cols * rows / 55)
+        for k in 0..<total {
+            let pool = (k % 5 < 3 && !patchCells.isEmpty) ? patchCells : waterCells
+            guard let cell = pool.randomElement() else { break }
+            sparkles.append(Sparkle(x: cell % cols, y: cell / cols, phase: .random(in: 0..<6.28),
+                                    rate: .random(in: 0.8...2.4), tint: k % 3 == 0 ? 1 : 0))
+        }
+
+        leaves = (0..<max(3, cols * rows / 1200)).map { _ in
+            Leaf(x: .random(in: 0..<c), y: .random(in: 0..<(r * 0.7)), vy: .random(in: 0.8...1.6),
+                 phase: .random(in: 0..<6.28), shade: .random(in: 0...2))
+        }
+    }
+
+    override func step(_ dt: Double) {
+        time += dt
+        let n = cols * rows
+        for i in 0..<n {
+            switch kind[i] {
+            case K.canopy:
+                let s = sin(time * 0.55 + Double(phase[i]))
+                let shade = Int(baseInk[i]) - Ramp.foliage + (s > 0.85 ? 1 : (s < -0.85 ? -1 : 0))
+                chars[i] = baseChar[i]
+                colors[i] = UInt8(Ramp.foliage + max(0, min(6, shade)))
+            case K.gap:
+                let p = sin(time * 0.9 + Double(phase[i]))
+                chars[i] = baseChar[i]
+                colors[i] = baseInk[i] + (p > 0.6 && Int(baseInk[i]) < Ramp.glow + 2 ? 1 : 0)
+            case K.water:
+                let v = sin(Double(i % cols) * 0.45 + Double(i / cols) * 1.3 - time * 1.6 + Double(phase[i]) * 0.3)
+                chars[i] = v > 0.35 ? 126 : (v > -0.35 ? 45 : 61)
+                colors[i] = baseInk[i]
+            default:
+                chars[i] = baseChar[i]
+                colors[i] = baseInk[i]
+            }
+        }
+
+        drawShafts()
+
+        for s in sparkles {
+            let v = sin(time * s.rate + s.phase)
+            if v > 0.55 {
+                set(s.x, s.y, v > 0.9 ? 42 : (v > 0.75 ? 43 : 46), Ramp.sparkle + s.tint)
+            }
+        }
+
+        for s in strands {
+            let span = max(1, s.end - s.top)
+            for y in s.top...max(s.top, s.end) where y >= 0 && y < rows {
+                let prog = Double(y - s.top) / Double(span)
+                let sway = sin(time * 0.7 + s.phase + Double(y) * 0.07) * (0.3 + 1.2 * prog)
+                let ch: UInt8 = y == s.end ? 46 : (y > s.end - 2 ? 58 : Canopy.strandChars[(y + s.seed) % 5])
+                set(s.x + Int(sway.rounded()), y, ch, Ramp.willow + min(3, s.tone + (prog > 0.55 ? 1 : 0)))
+            }
+        }
+
+        drawLeaves(dt)
+        drawSwing()
+
+        // A single speck of dust above the deepest shadow.
+        set(Int(Double(cols) * 0.44), Int(Double(rows) * 0.90 + sin(time * 0.8) * 0.8) - 2, 46, Ramp.sparkle)
+    }
+
+    // Pale beams slant down from the upper left. Some start at the holes in the
+    // leaves, and where a beam crosses foliage it only glimpses through in places.
+    private func drawShafts() {
+        let strength = light.shafts
+        var beams: [(center: Double, width: Double, start: Int, sway: Double)] = []
+        for g in Canopy.gaps {
+            beams.append((Double(cols) * g.x - Double(rows) * g.y * 0.8, 2.5 + g.rx * 30,
+                          Int(Double(rows) * g.y), 0.012))
+        }
+        let broad: [(Double, Double)] = [(0.36, 6.0), (0.62, 3.5), (0.10, 4.0)]
+        for (fx, width) in broad {
+            beams.append((Double(cols) * fx, width, 0, 0.04))
+        }
+        for (index, beam) in beams.enumerated() {
+            let breath = 0.65 + 0.35 * sin(time * 0.35 + Double(index) * 1.7)
+            let center = beam.center + sin(time * 0.07 + Double(index) * 2) * Double(cols) * beam.sway
+            for y in max(0, beam.start)..<rows {
+                let mid = center + Double(y) * 0.8
+                let lo = max(0, Int(mid - beam.width)), hi = min(cols - 1, Int(mid + beam.width))
+                if lo > hi { continue }
+                let fade = max(0.35, 1 - Double(y - beam.start) / (Double(rows) * 0.9))
+                for x in lo...hi {
+                    let flicker = 0.75 + 0.25 * sin(Double(y) * 0.45 + Double(x) * 0.2 + time * 0.6)
+                    let k = (1 - abs(Double(x) - mid) / beam.width) * breath * strength * flicker * fade
+                    if k < 0.3 { continue }
+                    let i = y * cols + x
+                    switch kind[i] {
+                    case K.canopy:
+                        if noise(x, y, 9) % 100 < 55 { colors[i] = lit(colors[i], k > 0.7 ? 3 : 2) }
+                    case K.water, K.grass, K.haze:
+                        colors[i] = lit(colors[i], k > 0.75 ? 2 : 1)
+                    case K.none:
+                        if k > 0.5 && noise(x, y, 5) % 3 == 0 {
+                            chars[i] = k > 0.8 ? 58 : 46
+                            colors[i] = UInt8(Ramp.shaft)
+                        }
+                    default:
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    // A few leaves loosen and drift down across the scene.
+    private func drawLeaves(_ dt: Double) {
+        for i in leaves.indices {
+            leaves[i].y += leaves[i].vy * dt
+            leaves[i].x += (1.2 + sin(time * 1.3 + leaves[i].phase) * 2.2) * dt
+            if leaves[i].y > Double(rows) * 0.74 || leaves[i].x > Double(cols) {
+                leaves[i].x = .random(in: 0..<Double(cols) * 0.8)
+                leaves[i].y = Double(rows) * 0.25
+            }
+            let l = leaves[i]
+            let frame = Int(time * 2 + l.phase * 3) % 3
+            set(Int(l.x), Int(l.y), frame == 0 ? 39 : (frame == 1 ? 44 : 34), Ramp.willow + l.shade + 1)
+        }
+    }
+
+    // Two pale ropes and a plank, swaying very slightly.
+    private func drawSwing() {
+        let top = branchY + 2
+        let seatY = max(top + 6, Int(Double(rows) * 0.77))
+        let theta = 0.085 * sin(time * 0.75) + 0.03 * sin(time * 1.9 + 1)
+        let slope = tan(theta)
+        var seatCenter = swingX
+        for y in top..<seatY {
+            let off = Int((Double(y - top) * slope).rounded())
+            seatCenter = swingX + off
+            set(seatCenter - 3, y, 58, Ramp.rope)
+            set(seatCenter + 3, y, 58, Ramp.rope)
+        }
+        text(seatCenter - 4, seatY, "[=======]", Ramp.rope + 1)
+        text(seatCenter - 3, seatY + 1, "'-----'", Ramp.rope + 2)
+    }
+}
+
 // MARK: - Rendering
 
 // Draws only the characters, on a transparent background.
@@ -4958,7 +5402,9 @@ final class WallpaperView: NSView {
 
     private func updateBackdrop() {
         let sky = (canvas as? Garden)?.mode ?? (canvas as? JapaneseLandscape)?.mode ?? (canvas as? Christmas)?.mode ?? .auto
+        let canopy = canvas as? Canopy
         let mood = Int((canvas.gloom * 20).rounded()) * 16 + Int((canvas.flash * 10).rounded())
+            + (canopy.map { $0.lightIndex + 1 } ?? 0) * 100_000
         guard sky != shownSky || mood != shownMood || canvas.lightBackground != shownLight else { return }
         shownSky = sky
         shownMood = mood
@@ -4983,7 +5429,17 @@ final class WallpaperView: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        backdrop.gradient.colors = [colors.bottom, colors.top, colors.top]
+        if let canopy = canopy {
+            // Three stops: green at the bottom, blue partway up, nearly black at the top.
+            let edge = Double((bounds.height - topInset) / bounds.height)
+            let stops = canopy.backdropColors
+            backdrop.gradient.locations = [0, NSNumber(value: edge * 0.45), NSNumber(value: edge), 1]
+            backdrop.gradient.colors = [stops[0], stops[1], stops[2], stops[2]]
+        } else {
+            let edge = Double((bounds.height - topInset) / bounds.height)
+            backdrop.gradient.locations = [0, NSNumber(value: edge), 1]
+            backdrop.gradient.colors = [colors.bottom, colors.top, colors.top]
+        }
         CATransaction.commit()
     }
 }
