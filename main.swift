@@ -3330,6 +3330,21 @@ final class Canopy: Canvas {
         return (n ^ (n >> 16)) & 0x7fffffff
     }
 
+    // Which light is chosen, so the view knows when to repaint its background.
+    var lightIndex: Int { CanopyLight.allCases.firstIndex(of: light) ?? 0 }
+
+    // The smooth gradient behind the text, bottom to top: green, blue, then nearly black.
+    var backdropColors: [CGColor] {
+        let t = light.tint
+        func graded(_ hex: Int) -> CGColor {
+            func channel(_ shift: Int, _ m: Double) -> CGFloat {
+                CGFloat(min(1, Double((hex >> shift) & 0xFF) / 255 * m))
+            }
+            return CGColor(srgbRed: channel(16, t.r), green: channel(8, t.g), blue: channel(0, t.b), alpha: 1)
+        }
+        return [graded(0x143F22), graded(0x0E3A5C), graded(0x04070D)]
+    }
+
     private func unit(_ x: Int, _ y: Int, _ salt: Int = 0) -> Double {
         Double(noise(x, y, salt) % 1000) / 1000
     }
@@ -3546,22 +3561,35 @@ final class Canopy: Canvas {
         set(Int(Double(cols) * 0.44), Int(Double(rows) * 0.90 + sin(time * 0.8) * 0.8) - 2, 46, Ramp.sparkle)
     }
 
-    // Pale, translucent beams slanting down from the upper left.
+    // Pale beams slant down from the upper left. Some start at the holes in the
+    // leaves, and where a beam crosses foliage it only glimpses through in places.
     private func drawShafts() {
         let strength = light.shafts
-        let centers = [0.10, 0.36, 0.62], widths = [4.0, 6.0, 3.5]
-        for s in 0..<3 {
-            let breath = 0.65 + 0.35 * sin(time * 0.35 + Double(s) * 1.7)
-            let center = Double(cols) * centers[s] + sin(time * 0.07 + Double(s) * 2) * Double(cols) * 0.04
-            for y in Int(Double(rows) * 0.2)..<rows {
+        var beams: [(center: Double, width: Double, start: Int, sway: Double)] = []
+        for g in Canopy.gaps {
+            beams.append((Double(cols) * g.x - Double(rows) * g.y * 0.8, 2.5 + g.rx * 30,
+                          Int(Double(rows) * g.y), 0.012))
+        }
+        let broad: [(Double, Double)] = [(0.36, 6.0), (0.62, 3.5), (0.10, 4.0)]
+        for (fx, width) in broad {
+            beams.append((Double(cols) * fx, width, 0, 0.04))
+        }
+        for (index, beam) in beams.enumerated() {
+            let breath = 0.65 + 0.35 * sin(time * 0.35 + Double(index) * 1.7)
+            let center = beam.center + sin(time * 0.07 + Double(index) * 2) * Double(cols) * beam.sway
+            for y in max(0, beam.start)..<rows {
                 let mid = center + Double(y) * 0.8
-                let lo = max(0, Int(mid - widths[s])), hi = min(cols - 1, Int(mid + widths[s]))
+                let lo = max(0, Int(mid - beam.width)), hi = min(cols - 1, Int(mid + beam.width))
                 if lo > hi { continue }
+                let fade = max(0.35, 1 - Double(y - beam.start) / (Double(rows) * 0.9))
                 for x in lo...hi {
-                    let k = (1 - abs(Double(x) - mid) / widths[s]) * breath * strength
+                    let flicker = 0.75 + 0.25 * sin(Double(y) * 0.45 + Double(x) * 0.2 + time * 0.6)
+                    let k = (1 - abs(Double(x) - mid) / beam.width) * breath * strength * flicker * fade
                     if k < 0.3 { continue }
                     let i = y * cols + x
                     switch kind[i] {
+                    case K.canopy:
+                        if noise(x, y, 9) % 100 < 55 { colors[i] = lit(colors[i], k > 0.7 ? 3 : 2) }
                     case K.water, K.grass, K.haze:
                         colors[i] = lit(colors[i], k > 0.75 ? 2 : 1)
                     case K.none:
@@ -5375,7 +5403,9 @@ final class WallpaperView: NSView {
 
     private func updateBackdrop() {
         let sky = (canvas as? Garden)?.mode ?? (canvas as? JapaneseLandscape)?.mode ?? (canvas as? Christmas)?.mode ?? .auto
+        let canopy = canvas as? Canopy
         let mood = Int((canvas.gloom * 20).rounded()) * 16 + Int((canvas.flash * 10).rounded())
+            + (canopy.map { $0.lightIndex + 1 } ?? 0) * 100_000
         guard sky != shownSky || mood != shownMood || canvas.lightBackground != shownLight else { return }
         shownSky = sky
         shownMood = mood
@@ -5400,7 +5430,17 @@ final class WallpaperView: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        backdrop.gradient.colors = [colors.bottom, colors.top, colors.top]
+        if let canopy = canopy {
+            // Three stops: green at the bottom, blue partway up, nearly black at the top.
+            let edge = Double((bounds.height - topInset) / bounds.height)
+            let stops = canopy.backdropColors
+            backdrop.gradient.locations = [0, NSNumber(value: edge * 0.45), NSNumber(value: edge), 1]
+            backdrop.gradient.colors = [stops[0], stops[1], stops[2], stops[2]]
+        } else {
+            let edge = Double((bounds.height - topInset) / bounds.height)
+            backdrop.gradient.locations = [0, NSNumber(value: edge), 1]
+            backdrop.gradient.colors = [colors.bottom, colors.top, colors.top]
+        }
         CATransaction.commit()
     }
 }
