@@ -3248,12 +3248,12 @@ final class Canopy: Canvas {
             0x0A2410, 0x123D1B, 0x1C5E27, 0x2E8B3A, 0x5FB834, 0x9BD93F, 0xD3EB5A,
             0x7FA82E, 0xA5CB3C, 0xC6E05A, 0xE0EF86,
             0x8FD9D6, 0xCBF5F2, 0xF2FFFF,
-            0x1B1009, 0x2D1B10, 0x422A1A, 0x5E3F28,
+            0x3B2414, 0x5C3B22, 0x82573A, 0xB08558,
             0x0E5560, 0x137B86, 0x1FA3A8, 0x3CC8C4, 0x7EE6E0,
             0x4B5C70, 0x6A7C92, 0x8C9DB2,
             0x0E3318, 0x1B6029, 0x32A044, 0x68CC48, 0xA4E65A,
             0xFFFFFF, 0xCFFFFC,
-            0xD9C69C, 0xC9A66B, 0x8A6638,
+            0xF4E6C0, 0xE8C47E, 0xB88445,
             0xBCDCD2
         ]
     }
@@ -3342,7 +3342,7 @@ final class Canopy: Canvas {
             }
             return CGColor(srgbRed: channel(16, t.r), green: channel(8, t.g), blue: channel(0, t.b), alpha: 1)
         }
-        return [graded(0x143F22), graded(0x0E3A5C), graded(0x04070D)]
+        return [graded(0x0F3019), graded(0x0A2C48), graded(0x03060B)]
     }
 
     private func unit(_ x: Int, _ y: Int, _ salt: Int = 0) -> Double {
